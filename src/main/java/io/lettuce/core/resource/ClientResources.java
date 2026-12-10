@@ -27,6 +27,8 @@ import io.lettuce.core.event.EventPublisherOptions;
 import io.lettuce.core.metrics.CommandLatencyCollector;
 import io.lettuce.core.metrics.CommandLatencyCollectorOptions;
 import io.lettuce.core.metrics.CommandLatencyRecorder;
+import io.lettuce.core.observability.MeterBackend;
+import io.lettuce.core.observability.RedisClientMetrics;
 import io.lettuce.core.tracing.Tracing;
 import io.netty.resolver.AddressResolverGroup;
 import io.netty.util.Timer;
@@ -285,6 +287,18 @@ public interface ClientResources {
         Builder tracing(Tracing tracing);
 
         /**
+         * PoC: record Redis client metrics (the HLD's {@code db.client.*} and {@code redis.client.*} instruments) through
+         * {@code backend}, for example {@code MicrometerMeterBackend} or {@code OpenTelemetryMeterBackend}. Off when not set. A
+         * default method, so existing {@link Builder} implementations keep compiling.
+         *
+         * @param backend the metrics library adapter, must not be {@code null}.
+         * @return this
+         */
+        default Builder metrics(MeterBackend backend) {
+            throw new UnsupportedOperationException("Metrics are not supported by " + getClass().getName());
+        }
+
+        /**
          * @return a new instance of {@link DefaultClientResources}.
          */
         ClientResources build();
@@ -427,5 +441,15 @@ public interface ClientResources {
      * @since 5.1
      */
     Tracing tracing();
+
+    /**
+     * PoC: return the Redis client metrics. A default method, so existing {@link ClientResources} implementations keep
+     * compiling.
+     *
+     * @return the metrics, or {@code null} if no {@link MeterBackend} is configured.
+     */
+    default RedisClientMetrics metrics() {
+        return null;
+    }
 
 }

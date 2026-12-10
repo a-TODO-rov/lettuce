@@ -5,6 +5,7 @@ import java.net.SocketAddress;
 import io.lettuce.core.event.EventBus;
 import io.lettuce.core.event.connection.ConnectionActivatedEvent;
 import io.lettuce.core.event.connection.ConnectionDeactivatedEvent;
+import io.lettuce.core.observability.ConnectionObservation;
 import io.lettuce.core.protocol.CommandHandler;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
@@ -32,6 +33,11 @@ class ConnectionEventTrigger extends ChannelInboundHandlerAdapter {
     @Override
     public void channelActive(ChannelHandlerContext ctx) throws Exception {
         Channel channel = ctx.channel();
+        // PoC: record first, so listeners called below read the new facts (channelActive fires after the handshake)
+        ConnectionObservation observation = observation(connection);
+        if (observation != null) {
+            observation.connected();
+        }
         connectionEvents.fireEventRedisConnected(connection, channel.remoteAddress());
 
         CommandHandler commandHandler = getCommandHandler(ctx);
@@ -43,6 +49,10 @@ class ConnectionEventTrigger extends ChannelInboundHandlerAdapter {
 
     @Override
     public void channelInactive(ChannelHandlerContext ctx) throws Exception {
+        ConnectionObservation observation = observation(connection);
+        if (observation != null) {
+            observation.disconnected(!connection.isOpen());
+        }
         connectionEvents.fireEventRedisDisconnected(connection);
 
         CommandHandler commandHandler = getCommandHandler(ctx);
@@ -54,6 +64,10 @@ class ConnectionEventTrigger extends ChannelInboundHandlerAdapter {
 
     @Override
     public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) throws Exception {
+        ConnectionObservation observation = observation(connection);
+        if (observation != null) {
+            observation.error(cause);
+        }
         connectionEvents.fireEventRedisExceptionCaught(connection, cause);
         super.exceptionCaught(ctx, cause);
     }
@@ -85,6 +99,15 @@ class ConnectionEventTrigger extends ChannelInboundHandlerAdapter {
 
     private static CommandHandler getCommandHandler(ChannelHandlerContext ctx) {
         return ctx.pipeline().get(CommandHandler.class);
+    }
+
+    /**
+     * PoC: the connection's telemetry record, held by its {@link ConnectionState}; {@code null} if it has none.
+     */
+    static ConnectionObservation observation(RedisChannelHandler<?, ?> connection) {
+
+        ConnectionState state = connection.getConnectionState();
+        return state != null ? state.getObservation() : null;
     }
 
 }

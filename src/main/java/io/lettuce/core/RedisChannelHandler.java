@@ -7,6 +7,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 
@@ -14,13 +16,12 @@ import io.lettuce.core.api.AsyncCloseable;
 import io.lettuce.core.api.StatefulConnection;
 import io.lettuce.core.internal.LettuceAssert;
 import io.lettuce.core.internal.Store;
+import io.lettuce.core.event.command.CommandListener;
+import io.lettuce.core.observability.ObservedCommand;
 import io.lettuce.core.protocol.CommandExpiryWriter;
-import io.lettuce.core.protocol.CommandWrapper;
 import io.lettuce.core.protocol.ConnectionFacade;
 import io.lettuce.core.protocol.RedisCommand;
-import io.lettuce.core.protocol.TracedCommand;
 import io.lettuce.core.resource.ClientResources;
-import io.lettuce.core.tracing.TraceContextProvider;
 import io.netty.util.internal.logging.InternalLogger;
 import io.netty.util.internal.logging.InternalLoggerFactory;
 
@@ -54,7 +55,8 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
 
     private final ClientResources clientResources;
 
-    private final boolean tracingEnabled;
+    // PoC: non-null when tracing or metrics are on; then every dispatched command is observed
+    private final List<CommandListener> observationListeners;
 
     private final boolean debugEnabled = logger.isDebugEnabled();
 
@@ -78,7 +80,12 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
 
         this.channelWriter = writer;
         this.clientResources = writer.getClientResources();
-        this.tracingEnabled = clientResources.tracing().isEnabled();
+        List<CommandListener> listeners = ObservedCommand.listeners(clientResources);
+        // PoC: client listeners (addListener) alone also turn observation on; they attach per command in CommandListenerWriter
+        if (listeners == null && CommandListenerWriter.isPresent(writer)) {
+            listeners = Collections.emptyList();
+        }
+        this.observationListeners = listeners;
 
         writer.setConnectionFacade(this);
         setTimeout(timeout);
@@ -190,17 +197,9 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
             logger.debug("dispatching command {}", cmd);
         }
 
-        if (tracingEnabled) {
-
-            RedisCommand<K, V, T> commandToSend = cmd;
-            TraceContextProvider provider = CommandWrapper.unwrap(cmd, TraceContextProvider.class);
-
-            if (provider == null) {
-                commandToSend = new TracedCommand<>(cmd,
-                        clientResources.tracing().initialTraceContextProvider().getTraceContext());
-            }
-
-            return channelWriter.write(commandToSend);
+        if (observationListeners != null) {
+            // PoC: one observation per command feeds tracing and metrics
+            return channelWriter.write(ObservedCommand.wrap(cmd, clientResources.tracing(), observationListeners));
         }
 
         return channelWriter.write(cmd);
@@ -212,24 +211,15 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
             logger.debug("dispatching commands {}", commands);
         }
 
-        if (tracingEnabled) {
+        if (observationListeners != null) {
 
-            Collection<RedisCommand<K, V, ?>> withTracer = new ArrayList<>(commands.size());
+            Collection<RedisCommand<K, V, ?>> observed = new ArrayList<>(commands.size());
 
             for (RedisCommand<K, V, ?> command : commands) {
-
-                RedisCommand<K, V, ?> commandToUse = command;
-                TraceContextProvider provider = CommandWrapper.unwrap(command, TraceContextProvider.class);
-                if (provider == null) {
-                    commandToUse = new TracedCommand<>(command,
-                            clientResources.tracing().initialTraceContextProvider().getTraceContext());
-                }
-
-                withTracer.add(commandToUse);
+                observed.add(ObservedCommand.wrap(command, clientResources.tracing(), observationListeners));
             }
 
-            return channelWriter.write(withTracer);
-
+            return channelWriter.write(observed);
         }
 
         return channelWriter.write(commands);
@@ -299,6 +289,17 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
      */
     public RedisChannelWriter getChannelWriter() {
         return channelWriter;
+    }
+
+    /**
+     * PoC: the state of this connection: identity (database, handshake response, client name) and its telemetry facts
+     * ({@link ConnectionState#getObservation()}). The same object for Lettuce's metrics and for any
+     * {@link RedisConnectionStateListener}. {@link ConnectionState} is part of the internal API.
+     *
+     * @return the connection state, or {@code null} if this connection type has none.
+     */
+    public ConnectionState getConnectionState() {
+        return null;
     }
 
     /**

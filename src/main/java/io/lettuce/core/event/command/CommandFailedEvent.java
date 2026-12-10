@@ -21,6 +21,7 @@ package io.lettuce.core.event.command;
 
 import java.util.Map;
 
+import io.lettuce.core.observability.ObservationContext;
 import io.lettuce.core.protocol.RedisCommand;
 
 /**
@@ -34,7 +35,16 @@ public class CommandFailedEvent extends CommandBaseEvent {
     private final Throwable cause;
 
     public CommandFailedEvent(RedisCommand<Object, Object, Object> command, Map<String, Object> context, Throwable cause) {
-        super(command, context);
+        this(command, context, cause, null);
+    }
+
+    /**
+     * PoC: create an event that carries the {@link ObservationContext} of the command. A cancelled command fails with a
+     * {@link java.util.concurrent.CancellationException}.
+     */
+    public CommandFailedEvent(RedisCommand<Object, Object, Object> command, Map<String, Object> context, Throwable cause,
+            ObservationContext observation) {
+        super(command, context, observation);
         this.cause = cause;
     }
 

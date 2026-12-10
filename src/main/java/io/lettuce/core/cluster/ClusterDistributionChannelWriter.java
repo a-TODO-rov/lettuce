@@ -35,6 +35,7 @@ import io.lettuce.core.ClientOptions;
 import io.lettuce.core.CommandListenerWriter;
 import io.lettuce.core.ReadFrom;
 import io.lettuce.core.RedisChannelHandler;
+import io.lettuce.core.Delegating;
 import io.lettuce.core.RedisChannelWriter;
 import io.lettuce.core.RedisException;
 import io.lettuce.core.RedisURI;
@@ -69,7 +70,7 @@ import io.lettuce.core.resource.ClientResources;
  * @author Vaibhav Vashisht
  * @since 3.0
  */
-class ClusterDistributionChannelWriter implements RedisChannelWriter {
+class ClusterDistributionChannelWriter implements RedisChannelWriter, Delegating<RedisChannelWriter> {
 
     private final RedisChannelWriter defaultWriter;
 
@@ -604,6 +605,14 @@ class ClusterDistributionChannelWriter implements RedisChannelWriter {
             return result;
         }
 
+    }
+
+    /**
+     * PoC: the writer for commands without a slot; lets {@code CommandListenerWriter.isPresent} see the client's listeners.
+     */
+    @Override
+    public RedisChannelWriter getDelegate() {
+        return defaultWriter;
     }
 
 }

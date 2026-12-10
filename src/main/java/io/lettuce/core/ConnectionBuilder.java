@@ -27,6 +27,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import io.lettuce.core.observability.ConnectionObservation;
 import io.lettuce.core.protocol.MaintenanceAwareComponent;
 import io.lettuce.core.protocol.MaintenanceAwareConnectionWatchdog;
 import io.lettuce.core.internal.LettuceAssert;
@@ -149,6 +150,14 @@ public class ConnectionBuilder {
 
         LettuceAssert.assertState(bootstrap != null, "Bootstrap must be set for autoReconnect=true");
         LettuceAssert.assertState(socketAddressSupplier != null, "SocketAddressSupplier must be set for autoReconnect=true");
+
+        // PoC: mark each reconnect attempt in the connection's record, then call the configured listener
+        ConnectionObservation observation = ConnectionEventTrigger.observation(connection);
+        ReconnectionListener configured = this.reconnectionListener;
+        ReconnectionListener reconnectionListener = observation == null ? configured : reconnect -> {
+            observation.connectStarted();
+            configured.onReconnectAttempt(reconnect);
+        };
 
         ConnectionWatchdog watchdog;
         if (clientOptions.getMaintNotificationsConfig().maintNotificationsEnabled()) {

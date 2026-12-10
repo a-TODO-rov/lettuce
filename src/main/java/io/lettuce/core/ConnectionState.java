@@ -21,6 +21,7 @@ package io.lettuce.core;
 
 import java.util.List;
 
+import io.lettuce.core.observability.ConnectionObservation;
 import io.lettuce.core.protocol.ProtocolVersion;
 
 /**
@@ -42,6 +43,19 @@ public class ConnectionState {
     private volatile boolean readOnly;
 
     private volatile ConnectionMetadata connectionMetadata = new ConnectionMetadata();
+
+    // PoC: telemetry facts of this connection (connect duration, close reason); not used to restore the connection
+    private final ConnectionObservation observation = new ConnectionObservation();
+
+    /**
+     * PoC: the telemetry facts of this connection: last connect duration, last close reason. Not used to initialize or restore
+     * the connection.
+     *
+     * @return the connection's observation record.
+     */
+    public ConnectionObservation getObservation() {
+        return observation;
+    }
 
     /**
      * Applies settings from {@link RedisURI}.

@@ -330,6 +330,7 @@ public class StatefulRedisConnectionImpl<K, V> extends RedisChannelHandler<K, V>
         dispatch((RedisCommand) async);
     }
 
+    @Override
     public ConnectionState getConnectionState() {
         return state;
     }

@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+import io.lettuce.core.observability.ObservationContext;
 import io.lettuce.core.protocol.RedisCommand;
 
 /**
@@ -22,7 +23,15 @@ public class CommandSucceededEvent extends CommandBaseEvent {
 
     public CommandSucceededEvent(RedisCommand<Object, Object, Object> command, Map<String, Object> context, long started,
             long completed) {
-        super(command, context);
+        this(command, context, started, completed, null);
+    }
+
+    /**
+     * PoC: create an event that carries the {@link ObservationContext} of the command.
+     */
+    public CommandSucceededEvent(RedisCommand<Object, Object, Object> command, Map<String, Object> context, long started,
+            long completed, ObservationContext observation) {
+        super(command, context, observation);
         this.started = started;
         this.completed = completed;
     }

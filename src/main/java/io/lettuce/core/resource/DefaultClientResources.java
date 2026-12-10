@@ -22,6 +22,7 @@ package io.lettuce.core.resource;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
+import io.lettuce.core.Subscription;
 import io.lettuce.core.event.DefaultEventBus;
 import io.lettuce.core.event.DefaultEventPublisherOptions;
 import io.lettuce.core.event.EventBus;
@@ -37,6 +38,8 @@ import io.lettuce.core.metrics.DefaultCommandLatencyCollector;
 import io.lettuce.core.metrics.DefaultCommandLatencyCollectorOptions;
 import io.lettuce.core.metrics.MetricCollector;
 import io.lettuce.core.resource.Delay.StatefulDelay;
+import io.lettuce.core.observability.MeterBackend;
+import io.lettuce.core.observability.RedisClientMetrics;
 import io.lettuce.core.tracing.Tracing;
 import io.netty.channel.socket.SocketChannel;
 import io.netty.resolver.AddressResolverGroup;
@@ -170,6 +173,10 @@ public class DefaultClientResources implements ClientResources {
 
     private final Tracing tracing;
 
+    private final RedisClientMetrics metrics;
+
+    private final Subscription metricsSubscription;
+
     private volatile boolean shutdownCalled = false;
 
     private volatile boolean shutdownCheck = true;
@@ -265,6 +272,10 @@ public class DefaultClientResources implements ClientResources {
         reconnectDelay = builder.reconnectDelay;
         nettyCustomizer = builder.nettyCustomizer;
         tracing = builder.tracing;
+        metrics = builder.metrics;
+
+        // PoC: client-handled errors (MOVED/ASK) come from events Lettuce already publishes on the EventBus.
+        metricsSubscription = metrics != null ? metrics.subscribeTo(eventBus) : null;
 
         if (!sharedTimer && timer instanceof HashedWheelTimer) {
             ((HashedWheelTimer) timer).start();
@@ -329,6 +340,8 @@ public class DefaultClientResources implements ClientResources {
         private Timer timer;
 
         private Tracing tracing = Tracing.disabled();
+
+        private RedisClientMetrics metrics;
 
         private AddressResolverGroup<?> addressResolverGroup = DEFAULT_ADDRESS_RESOLVER_GROUP;
 
@@ -638,6 +651,15 @@ public class DefaultClientResources implements ClientResources {
             return this;
         }
 
+        @Override
+        public Builder metrics(MeterBackend backend) {
+
+            LettuceAssert.notNull(backend, "MeterBackend must not be null");
+
+            this.metrics = RedisClientMetrics.create(backend);
+            return this;
+        }
+
         /**
          * @return a new instance of {@link DefaultClientResources}.
          */
@@ -681,6 +703,8 @@ public class DefaultClientResources implements ClientResources {
                 .threadFactoryProvider(threadFactoryProvider).timer(timer()).tracing(tracing())
                 .addressResolverGroup(addressResolverGroup());
 
+        // PoC: share the same metrics instance (and its instruments) with the mutated copy
+        builder.metrics = metrics;
         builder.sharedCommandLatencyCollector = sharedCommandLatencyRecorder;
         builder.sharedEventExecutor = sharedEventExecutor;
         builder.sharedEventLoopGroupProvider = sharedEventLoopGroupProvider;
@@ -728,6 +752,10 @@ public class DefaultClientResources implements ClientResources {
 
         if (metricEventPublisher != null) {
             metricEventPublisher.shutdown();
+        }
+
+        if (metricsSubscription != null) {
+            metricsSubscription.close();
         }
 
         if (!sharedTimer) {
@@ -811,6 +839,11 @@ public class DefaultClientResources implements ClientResources {
     @Override
     public Tracing tracing() {
         return tracing;
+    }
+
+    @Override
+    public RedisClientMetrics metrics() {
+        return metrics;
     }
 
     @Override

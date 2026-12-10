@@ -45,6 +45,7 @@ import io.lettuce.core.datastructure.queue.HashIndexedQueue;
 import io.lettuce.core.internal.LettuceAssert;
 import io.lettuce.core.internal.LettuceSets;
 import io.lettuce.core.metrics.CommandLatencyRecorder;
+import io.lettuce.core.observability.ObservedCommand;
 import io.lettuce.core.output.CommandOutput;
 import io.lettuce.core.output.PushOutput;
 import io.lettuce.core.resource.ClientResources;
@@ -473,6 +474,14 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
 
     private void attachTracing(ChannelHandlerContext ctx, RedisCommand<?, ?, ?> command) {
 
+        // PoC: an observed command records the attempt; its observation also drives the span. Checked for every command,
+        // because whether a connection observes depends on its client's listeners, which the handler does not know.
+        ObservedCommand<?, ?, ?> observed = CommandWrapper.unwrap(command, ObservedCommand.class);
+        if (observed != null) {
+            observed.getObservationContext().written(ctx.channel().remoteAddress(), ctx.channel().localAddress());
+            return;
+        }
+
         if (!tracingEnabled || !(command instanceof CompleteableCommand)) {
             return;
         }
@@ -552,6 +561,11 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
     private RedisCommand<?, ?, ?> potentiallyWrapLatencyCommand(RedisCommand<?, ?, ?> command) {
 
         if (!latencyMetricsEnabled) {
+            return command;
+        }
+
+        // PoC: an observed command's latency is recorded once per command by its observation
+        if (CommandWrapper.unwrap(command, ObservedCommand.class) != null) {
             return command;
         }
 
@@ -797,6 +811,12 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
             recordLatency(withLatency, command);
 
             return true;
+        }
+
+        // PoC: first byte of the reply, for the latency recorder fed by the observation
+        ObservedCommand<?, ?, ?> observed = CommandWrapper.unwrap(command, ObservedCommand.class);
+        if (observed != null) {
+            observed.getObservationContext().firstResponse();
         }
 
         return decode0(ctx, buffer, command);
