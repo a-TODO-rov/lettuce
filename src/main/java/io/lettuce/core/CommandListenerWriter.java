@@ -22,6 +22,7 @@ package io.lettuce.core;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -30,6 +31,8 @@ import io.lettuce.core.event.command.CommandFailedEvent;
 import io.lettuce.core.event.command.CommandListener;
 import io.lettuce.core.event.command.CommandStartedEvent;
 import io.lettuce.core.event.command.CommandSucceededEvent;
+import io.lettuce.core.event.command.CommandWrittenEvent;
+import io.lettuce.core.observability.ObservationContext;
 import io.lettuce.core.internal.ExceptionFactory;
 import io.lettuce.core.internal.LettuceAssert;
 import io.lettuce.core.protocol.CommandWrapper;
@@ -51,11 +54,40 @@ public class CommandListenerWriter implements RedisChannelWriter, Delegating<Red
 
     private final CommandListener listener;
 
+    // PoC: the client's list (identity) and the snapshot taken when the connection was created
+    private final List<CommandListener> source;
+
+    private final List<CommandListener> snapshot;
+
     private final Clock clock = Clock.systemDefaultZone();
 
     public CommandListenerWriter(RedisChannelWriter delegate, List<CommandListener> listeners) {
         this.delegate = delegate;
-        this.listener = new CommandListenerMulticaster(new ArrayList<>(listeners));
+        this.source = listeners;
+        this.snapshot = Collections.unmodifiableList(new ArrayList<>(listeners));
+        this.listener = new CommandListenerMulticaster(snapshot);
+    }
+
+    /**
+     * PoC: return whether {@code writer} or one of its delegates notifies command listeners.
+     *
+     * @param writer the outermost writer of a connection.
+     * @return {@code true} if a {@link CommandListenerWriter} is in the chain.
+     */
+    public static boolean isPresent(RedisChannelWriter writer) {
+
+        Object current = writer;
+
+        while (current != null) {
+
+            if (current instanceof CommandListenerWriter) {
+                return true;
+            }
+
+            current = current instanceof Delegating ? ((Delegating<?>) current).getDelegate() : null;
+        }
+
+        return false;
     }
 
     /**
@@ -73,30 +105,49 @@ public class CommandListenerWriter implements RedisChannelWriter, Delegating<Red
 
     @Override
     public <K, V, T> RedisCommand<K, V, T> write(RedisCommand<K, V, T> command) {
+
+        // PoC: an observed command feeds the listeners once per command, from its observation
+        ObservationContext observed = ObservationContext.of(command);
+        if (observed != null) {
+            observed.attach(source, snapshot);
+            return delegate.write(command);
+        }
+
+        // not observed: the per-connection events as before
         long now = clock.millis();
         CommandStartedEvent startedEvent = new CommandStartedEvent((RedisCommand<Object, Object, Object>) command, now);
         listener.commandStarted(startedEvent);
 
-        return delegate.write(new RedisCommandListenerCommand<>(command, clock, startedEvent.getContext(), now, listener));
+        return delegate
+                .write(new RedisCommandListenerCommand<>(command, clock, startedEvent.getContext(), now, listener, null));
     }
 
     @Override
     public <K, V> Collection<RedisCommand<K, V, ?>> write(Collection<? extends RedisCommand<K, V, ?>> redisCommands) {
 
-        List<RedisCommandListenerCommand<K, V, ?>> listenedCommands = new ArrayList<>();
         long now = clock.millis();
 
+        List<RedisCommand<K, V, ?>> toWrite = new ArrayList<>(redisCommands.size());
+
         for (RedisCommand<K, V, ?> redisCommand : redisCommands) {
+
+            // PoC: an observed command feeds the listeners once per command, from its observation
+            ObservationContext observed = ObservationContext.of(redisCommand);
+            if (observed != null) {
+                observed.attach(source, snapshot);
+                toWrite.add(redisCommand);
+                continue;
+            }
 
             CommandStartedEvent startedEvent = new CommandStartedEvent((RedisCommand<Object, Object, Object>) redisCommand,
                     now);
             listener.commandStarted(startedEvent);
             RedisCommandListenerCommand<K, V, ?> command = new RedisCommandListenerCommand<>(redisCommand, clock,
-                    startedEvent.getContext(), now, listener);
-            listenedCommands.add(command);
+                    startedEvent.getContext(), now, listener, null);
+            toWrite.add(command);
         }
 
-        return delegate.write(listenedCommands);
+        return delegate.write(toWrite);
     }
 
     @Override
@@ -143,14 +194,17 @@ public class CommandListenerWriter implements RedisChannelWriter, Delegating<Red
 
         private final CommandListener listener;
 
+        private final ObservationContext observation;
+
         public RedisCommandListenerCommand(RedisCommand<K, V, T> command, Clock clock, Map<String, Object> context,
-                long startedAt, CommandListener listener) {
+                long startedAt, CommandListener listener, ObservationContext observation) {
             super(command);
 
             this.clock = clock;
             this.context = context;
             this.startedAt = startedAt;
             this.listener = listener;
+            this.observation = observation;
         }
 
         @Override
@@ -158,12 +212,12 @@ public class CommandListenerWriter implements RedisChannelWriter, Delegating<Red
             if (getOutput().hasError()) {
 
                 CommandFailedEvent failedEvent = new CommandFailedEvent((RedisCommand<Object, Object, Object>) command, context,
-                        ExceptionFactory.createExecutionException(getOutput().getError()));
+                        ExceptionFactory.createExecutionException(getOutput().getError()), observation);
                 listener.commandFailed(failedEvent);
             } else {
                 long now = clock.millis();
                 CommandSucceededEvent succeededEvent = new CommandSucceededEvent((RedisCommand<Object, Object, Object>) command,
-                        context, startedAt, now);
+                        context, startedAt, now, observation);
                 listener.commandSucceeded(succeededEvent);
             }
         }
@@ -171,7 +225,7 @@ public class CommandListenerWriter implements RedisChannelWriter, Delegating<Red
         @Override
         protected void doOnError(Throwable throwable) {
             CommandFailedEvent failedEvent = new CommandFailedEvent((RedisCommand<Object, Object, Object>) command, context,
-                    throwable);
+                    throwable, observation);
             listener.commandFailed(failedEvent);
         }
 
@@ -214,6 +268,13 @@ public class CommandListenerWriter implements RedisChannelWriter, Delegating<Red
         public void commandFailed(CommandFailedEvent event) {
             for (CommandListener listener : listeners) {
                 listener.commandFailed(event);
+            }
+        }
+
+        @Override
+        public void commandWritten(CommandWrittenEvent event) {
+            for (CommandListener listener : listeners) {
+                listener.commandWritten(event);
             }
         }
 

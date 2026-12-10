@@ -46,6 +46,9 @@ import io.lettuce.core.internal.Exceptions;
 import io.lettuce.core.internal.Futures;
 import io.lettuce.core.internal.LettuceAssert;
 import io.lettuce.core.internal.LettuceStrings;
+import io.lettuce.core.observability.ConnectionObservation;
+import io.lettuce.core.observability.MeterBackend;
+import io.lettuce.core.observability.RedisClientMetrics;
 import io.lettuce.core.protocol.ConnectionWatchdog;
 import io.lettuce.core.protocol.RedisHandshakeHandler;
 import io.lettuce.core.resource.ClientResources;
@@ -91,6 +94,8 @@ public abstract class AbstractRedisClient implements BaseRedisClient {
 
     private static final int EVENTLOOP_ACQ_ACTIVE = 1;
 
+    private static final AtomicInteger CLIENT_IDS = new AtomicInteger();
+
     private final AtomicInteger eventLoopGroupCas = new AtomicInteger();
 
     protected final ConnectionEvents connectionEvents = new ConnectionEvents();
@@ -128,6 +133,32 @@ public abstract class AbstractRedisClient implements BaseRedisClient {
         }
 
         this.channels = new DefaultChannelGroup(this.clientResources.eventExecutorGroup().next());
+
+        // PoC: report open connections from the channel group, and pending requests from the open connections, at collection
+        // time; record connect time and closes from this client's connection events. Stop reporting on shutdown.
+        RedisClientMetrics metrics = RedisClientMetrics.of(this.clientResources);
+        if (metrics != null) {
+            String poolName = getClass().getSimpleName() + "-" + CLIENT_IDS.incrementAndGet();
+            MeterBackend.Registration count = metrics.observeConnections(poolName, this.channels::size);
+            MeterBackend.Registration pending = metrics.observePendingRequests(poolName, this::openConnections);
+            this.closeableResources.add(count::close);
+            this.closeableResources.add(pending::close);
+            this.connectionEvents.addListener(metrics.connectionListener(poolName));
+        }
+    }
+
+    /**
+     * PoC: the open connections of this client, taken from the resources it closes on shutdown.
+     */
+    private List<RedisChannelHandler<?, ?>> openConnections() {
+
+        List<RedisChannelHandler<?, ?>> connections = new ArrayList<>();
+        for (Closeable resource : closeableResources) {
+            if (resource instanceof RedisChannelHandler && ((RedisChannelHandler<?, ?>) resource).isOpen()) {
+                connections.add((RedisChannelHandler<?, ?>) resource);
+            }
+        }
+        return connections;
     }
 
     protected int getChannelCount() {
@@ -361,6 +392,11 @@ public abstract class AbstractRedisClient implements BaseRedisClient {
         String uriString = connectionBuilder.getRedisURI().toString();
 
         EventRecorder.getInstance().record(new ConnectionCreatedEvent(uriString, connectionBuilder.endpoint().getId()));
+        // PoC: same start point as the JFR ConnectEvent below (before address lookup, TCP, TLS and handshake)
+        ConnectionObservation observation = ConnectionEventTrigger.observation(connectionBuilder.connection());
+        if (observation != null) {
+            observation.connectStarted();
+        }
         EventRecorder.RecordableEvent event = EventRecorder.getInstance()
                 .start(new ConnectEvent(uriString, connectionBuilder.endpoint().getId()));
 

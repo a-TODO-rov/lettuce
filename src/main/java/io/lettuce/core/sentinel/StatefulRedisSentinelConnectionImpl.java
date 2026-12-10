@@ -117,6 +117,7 @@ public class StatefulRedisSentinelConnectionImpl<K, V> extends RedisChannelHandl
         dispatch((RedisCommand) async);
     }
 
+    @Override
     public ConnectionState getConnectionState() {
         return connectionState;
     }

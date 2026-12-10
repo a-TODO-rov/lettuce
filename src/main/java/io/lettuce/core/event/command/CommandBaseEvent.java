@@ -2,6 +2,7 @@ package io.lettuce.core.event.command;
 
 import java.util.Map;
 
+import io.lettuce.core.observability.ObservationContext;
 import io.lettuce.core.protocol.RedisCommand;
 
 /**
@@ -16,9 +17,24 @@ public abstract class CommandBaseEvent {
 
     private final Map<String, Object> context;
 
+    private final ObservationContext observation;
+
     protected CommandBaseEvent(RedisCommand<Object, Object, Object> command, Map<String, Object> context) {
+        this(command, context, null);
+    }
+
+    /**
+     * PoC: create an event that carries the {@link ObservationContext} of the command.
+     *
+     * @param command the command.
+     * @param context the context shared by all events of this command.
+     * @param observation the observation, may be {@code null}.
+     */
+    protected CommandBaseEvent(RedisCommand<Object, Object, Object> command, Map<String, Object> context,
+            ObservationContext observation) {
         this.command = command;
         this.context = context;
+        this.observation = observation;
     }
 
     /**
@@ -33,6 +49,16 @@ public abstract class CommandBaseEvent {
      */
     public Map<String, Object> getContext() {
         return context;
+    }
+
+    /**
+     * PoC: return the one observation of this command: nanosecond start time, attempts, remote address and the caller's trace
+     * context. On a cluster connection, the events of all attempts of one command carry the same observation.
+     *
+     * @return the observation, or {@code null} if observability is off.
+     */
+    public ObservationContext getObservationContext() {
+        return observation;
     }
 
     @Override

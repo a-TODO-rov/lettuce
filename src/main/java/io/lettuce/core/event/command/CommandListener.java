@@ -51,4 +51,14 @@ public interface CommandListener {
     default void commandFailed(CommandFailedEvent event) {
     }
 
+    /**
+     * PoC: the command was written to a connection. Called for each attempt;
+     * {@link CommandWrittenEvent#getObservationContext()} gives the attempt number and the remote address. All listeners,
+     * including those added with {@code RedisClient.addListener}, receive one event set per command.
+     *
+     * @param event the event.
+     */
+    default void commandWritten(CommandWrittenEvent event) {
+    }
+
 }

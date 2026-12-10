@@ -31,6 +31,15 @@ public class SynchronousIntegrationTests extends SampleTestRunner {
         super(SampleRunnerConfig.builder().build());
     }
 
+    /**
+     * Only the in-memory tracers. The Zipkin and Wavefront cases need external servers that the build does not start (they were
+     * always skipped), and the Zipkin OTel exporter is no longer part of the OpenTelemetry BOM.
+     */
+    @Override
+    public TracingSetup[] getTracingSetup() {
+        return new TracingSetup[] { TracingSetup.IN_MEMORY_OTEL, TracingSetup.IN_MEMORY_BRAVE };
+    }
+
     @Override
     protected MeterRegistry createMeterRegistry() {
         return TestConfig.METER_REGISTRY;

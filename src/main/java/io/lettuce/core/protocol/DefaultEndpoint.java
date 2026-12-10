@@ -823,6 +823,15 @@ public class DefaultEndpoint implements RedisChannelWriter, Endpoint, PushHandle
         return cachedEndpointId;
     }
 
+    /**
+     * PoC: the number of commands handed to the channel whose write has not completed yet. Read-only, for metrics.
+     *
+     * @return the current queue size.
+     */
+    public int getQueueSize() {
+        return QUEUE_SIZE.get(this);
+    }
+
     static class ListenerSupport {
 
         Collection<? extends RedisCommand<?, ?, ?>> sentCommands;

@@ -331,7 +331,8 @@ public class StatefulRedisClusterConnectionImpl<K, V> extends RedisChannelHandle
         return getClusterDistributionChannelWriter().getReadFrom();
     }
 
-    ConnectionState getConnectionState() {
+    @Override
+    public ConnectionState getConnectionState() {
         return connectionState;
     }
 

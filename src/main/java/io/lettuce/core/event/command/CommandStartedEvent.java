@@ -22,6 +22,7 @@ package io.lettuce.core.event.command;
 import java.time.Instant;
 import java.util.HashMap;
 
+import io.lettuce.core.observability.ObservationContext;
 import io.lettuce.core.protocol.RedisCommand;
 
 /**
@@ -35,7 +36,14 @@ public class CommandStartedEvent extends CommandBaseEvent {
     private final long startedAt;
 
     public CommandStartedEvent(RedisCommand<Object, Object, Object> command, long startedAt) {
-        super(command, new HashMap<>());
+        this(command, startedAt, null);
+    }
+
+    /**
+     * PoC: create an event that carries the {@link ObservationContext} of the command.
+     */
+    public CommandStartedEvent(RedisCommand<Object, Object, Object> command, long startedAt, ObservationContext observation) {
+        super(command, new HashMap<>(), observation);
         this.startedAt = startedAt;
     }
 

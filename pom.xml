@@ -71,6 +71,7 @@
         <log4j2-version>2.24.0</log4j2-version>
         <micrometer.version>1.14.2</micrometer.version>
         <micrometer-tracing.version>1.2.4</micrometer-tracing.version>
+        <opentelemetry.version>1.68.0</opentelemetry.version>
         <mockito.version>4.9.0</mockito.version>
         <netty.version>4.2.17.Final</netty.version>
         <openwebbeans.version>2.0.27</openwebbeans.version>
@@ -112,6 +113,16 @@
 
     <dependencyManagement>
         <dependencies>
+            <!-- PoC: one OpenTelemetry version everywhere. micrometer-tracing-integration-test brings OTel 1.31 (test), which
+                 mixed with the PoC's 1.68 test jars breaks its in-memory OTel case. Lettuce itself only has opentelemetry-api,
+                 already at this version. -->
+            <dependency>
+                <groupId>io.opentelemetry</groupId>
+                <artifactId>opentelemetry-bom</artifactId>
+                <version>${opentelemetry.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
             <dependency>
                 <groupId>org.awaitility</groupId>
                 <artifactId>awaitility</artifactId>
@@ -326,6 +337,28 @@
             <groupId>io.micrometer</groupId>
             <artifactId>micrometer-tracing</artifactId>
             <optional>true</optional>
+        </dependency>
+
+        <!-- PoC: native observability. API only, optional; the application brings the SDK. -->
+        <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-api</artifactId>
+            <version>${opentelemetry.version}</version>
+            <optional>true</optional>
+        </dependency>
+
+        <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-sdk-testing</artifactId>
+            <version>${opentelemetry.version}</version>
+            <scope>test</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-sdk-metrics</artifactId>
+            <version>${opentelemetry.version}</version>
+            <scope>test</scope>
         </dependency>
 
         <dependency>
