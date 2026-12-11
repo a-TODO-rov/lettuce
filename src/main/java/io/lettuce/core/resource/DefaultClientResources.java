@@ -42,6 +42,7 @@ import io.lettuce.core.metrics.MetricCollector;
 import io.lettuce.core.resource.Delay.StatefulDelay;
 import io.lettuce.core.observation.CommandObserver;
 import io.lettuce.core.tracing.Tracing;
+import io.lettuce.core.tracing.TracingCommandObserver;
 import io.netty.channel.socket.SocketChannel;
 import io.netty.resolver.AddressResolverGroup;
 import io.netty.resolver.dns.DefaultDnsCache;
@@ -174,6 +175,8 @@ public class DefaultClientResources implements ClientResources {
 
     private final Tracing tracing;
 
+    private final List<CommandObserver> configuredObservers;
+
     private final List<CommandObserver> commandObservers;
 
     private volatile boolean shutdownCalled = false;
@@ -271,7 +274,15 @@ public class DefaultClientResources implements ClientResources {
         reconnectDelay = builder.reconnectDelay;
         nettyCustomizer = builder.nettyCustomizer;
         tracing = builder.tracing;
-        commandObservers = builder.commandObservers;
+        configuredObservers = builder.commandObservers;
+
+        if (tracing.isEnabled()) {
+            List<CommandObserver> observers = new ArrayList<>(configuredObservers);
+            observers.add(TracingCommandObserver.create(tracing));
+            commandObservers = Collections.unmodifiableList(observers);
+        } else {
+            commandObservers = configuredObservers;
+        }
 
         if (!sharedTimer && timer instanceof HashedWheelTimer) {
             ((HashedWheelTimer) timer).start();
@@ -707,7 +718,8 @@ public class DefaultClientResources implements ClientResources {
                 .threadFactoryProvider(threadFactoryProvider).timer(timer()).tracing(tracing())
                 .addressResolverGroup(addressResolverGroup());
 
-        builder.commandObservers(commandObservers);
+        // the configured observers only: the mutated instance adds its own tracing observer
+        builder.commandObservers(configuredObservers);
 
         builder.sharedCommandLatencyCollector = sharedCommandLatencyRecorder;
         builder.sharedEventExecutor = sharedEventExecutor;
