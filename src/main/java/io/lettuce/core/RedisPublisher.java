@@ -39,6 +39,7 @@ import io.lettuce.core.api.StatefulConnection;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.internal.ExceptionFactory;
 import io.lettuce.core.internal.LettuceAssert;
+import io.lettuce.core.observation.ObservedCommand;
 import io.lettuce.core.output.StreamingOutput;
 import io.lettuce.core.protocol.CommandWrapper;
 import io.lettuce.core.protocol.DemandAware;
@@ -130,6 +131,9 @@ class RedisPublisher<K, V, T> implements Publisher<T> {
         } else {
             command = commandSupplier.get();
         }
+
+        // the observation of a reactive command starts at subscribe; a cancel by the subscriber reaches this command
+        command = ObservedCommand.observe(command, ObservedCommand.observers(connection.getResources()));
 
         RedisSubscription<T> redisSubscription = new RedisSubscription<>(connection, command, dissolve, executor);
         redisSubscription.subscribe(subscriber);
