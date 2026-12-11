@@ -13,14 +13,14 @@ import static org.mockito.Mockito.when;
 
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import io.lettuce.core.Subscription;
 import io.lettuce.core.codec.StringCodec;
-import io.lettuce.core.event.ImmediateEventBus;
+import io.lettuce.core.observation.CommandObserver;
 import io.lettuce.core.observation.ObservedCommand;
 import io.lettuce.core.output.StatusOutput;
 import io.lettuce.core.protocol.AsyncCommand;
@@ -34,14 +34,14 @@ import io.netty.channel.Channel;
 @Tag(UNIT_TEST)
 class CommandMetricsUnitTests {
 
-    private final ImmediateEventBus bus = new ImmediateEventBus();
-
     private final RecordingBackend backend = new RecordingBackend();
+
+    private List<CommandObserver> observers = Collections.emptyList();
 
     @Test
     void shouldRecordTheDurationOfACommand() {
 
-        CommandMetrics.subscribe(bus, backend, TelemetryAttributes.empty().and("app", "test"));
+        observers = Collections.singletonList(CommandMetrics.create(backend, TelemetryAttributes.empty().and("app", "test")));
 
         ObservedCommand<?, ?, ?> observed = observe(CommandType.SET);
         observed.written(observed, channel(), System.nanoTime());
@@ -63,7 +63,7 @@ class CommandMetricsUnitTests {
     @Test
     void shouldCountAnErrorReplyAndRecordItsDuration() {
 
-        CommandMetrics.subscribe(bus, backend, TelemetryAttributes.empty());
+        observers = Collections.singletonList(CommandMetrics.create(backend, TelemetryAttributes.empty()));
 
         ObservedCommand<?, ?, ?> observed = observe(CommandType.LPUSH);
         observed.written(observed, channel(), System.nanoTime());
@@ -86,18 +86,18 @@ class CommandMetricsUnitTests {
     }
 
     @Test
-    void shouldStopRecordingAfterClose() {
+    void shouldRecordNothingBeforeTheCommandEnds() {
 
-        Subscription subscription = CommandMetrics.subscribe(bus, backend, TelemetryAttributes.empty());
-        subscription.close();
+        observers = Collections.singletonList(CommandMetrics.create(backend, TelemetryAttributes.empty()));
 
-        ObservedCommand.observe(newCommand(CommandType.GET), bus);
+        ObservedCommand<?, ?, ?> observed = observe(CommandType.GET);
+        observed.written(observed, channel(), System.nanoTime());
 
         assertThat(backend.points).isEmpty();
     }
 
     private ObservedCommand<?, ?, ?> observe(CommandType type) {
-        return ObservedCommand.of(ObservedCommand.observe(newCommand(type), bus));
+        return ObservedCommand.of(ObservedCommand.observe(newCommand(type), observers));
     }
 
     private static AsyncCommand<String, String, String> newCommand(CommandType type) {

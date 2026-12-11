@@ -11,6 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
@@ -47,9 +48,9 @@ class CommandMetricsIntegrationTests {
     @BeforeEach
     void before() {
 
-        resources = DefaultClientResources.create();
-        CommandMetrics.subscribe(resources.observationBus(), MicrometerMeterBackend.create(registry),
-                TelemetryAttributes.empty());
+        resources = DefaultClientResources.builder().commandObservers(Collections
+                .singletonList(CommandMetrics.create(MicrometerMeterBackend.create(registry), TelemetryAttributes.empty())))
+                .build();
 
         client = RedisClient.create(resources, RedisURI.create(TestSettings.host(), TestSettings.port()));
         connection = client.connect();
