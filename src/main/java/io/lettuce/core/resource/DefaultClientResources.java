@@ -26,6 +26,7 @@ import io.lettuce.core.event.DefaultEventBus;
 import io.lettuce.core.event.DefaultEventPublisherOptions;
 import io.lettuce.core.event.EventBus;
 import io.lettuce.core.event.EventPublisherOptions;
+import io.lettuce.core.event.ImmediateEventBus;
 import io.lettuce.core.event.metrics.DefaultCommandLatencyEventPublisher;
 import io.lettuce.core.event.metrics.MetricEventPublisher;
 import io.lettuce.core.internal.LettuceAssert;
@@ -170,6 +171,8 @@ public class DefaultClientResources implements ClientResources {
 
     private final Tracing tracing;
 
+    private final EventBus observationBus;
+
     private volatile boolean shutdownCalled = false;
 
     private volatile boolean shutdownCheck = true;
@@ -265,6 +268,7 @@ public class DefaultClientResources implements ClientResources {
         reconnectDelay = builder.reconnectDelay;
         nettyCustomizer = builder.nettyCustomizer;
         tracing = builder.tracing;
+        observationBus = builder.observationBus;
 
         if (!sharedTimer && timer instanceof HashedWheelTimer) {
             ((HashedWheelTimer) timer).start();
@@ -329,6 +333,8 @@ public class DefaultClientResources implements ClientResources {
         private Timer timer;
 
         private Tracing tracing = Tracing.disabled();
+
+        private EventBus observationBus = new ImmediateEventBus();
 
         private AddressResolverGroup<?> addressResolverGroup = DEFAULT_ADDRESS_RESOLVER_GROUP;
 
@@ -639,6 +645,23 @@ public class DefaultClientResources implements ClientResources {
         }
 
         /**
+         * Sets the event bus of the internal observation engine, for example to share one bus between several client resources.
+         * By default each instance has its own {@link ImmediateEventBus}. The bus must deliver events synchronously: the
+         * observation engine relies on it. This method is part of the internal API and may change without notice.
+         *
+         * @param observationBus the observation bus, must not be {@code null}.
+         * @return this
+         * @since 8.0
+         */
+        public Builder observationBus(EventBus observationBus) {
+
+            LettuceAssert.notNull(observationBus, "Observation EventBus must not be null");
+
+            this.observationBus = observationBus;
+            return this;
+        }
+
+        /**
          * @return a new instance of {@link DefaultClientResources}.
          */
         @Override
@@ -680,6 +703,8 @@ public class DefaultClientResources implements ClientResources {
                 .socketAddressResolver(socketAddressResolver()).nettyCustomizer(nettyCustomizer())
                 .threadFactoryProvider(threadFactoryProvider).timer(timer()).tracing(tracing())
                 .addressResolverGroup(addressResolverGroup());
+
+        builder.observationBus(observationBus);
 
         builder.sharedCommandLatencyCollector = sharedCommandLatencyRecorder;
         builder.sharedEventExecutor = sharedEventExecutor;
@@ -811,6 +836,11 @@ public class DefaultClientResources implements ClientResources {
     @Override
     public Tracing tracing() {
         return tracing;
+    }
+
+    @Override
+    public EventBus observationBus() {
+        return observationBus;
     }
 
     @Override

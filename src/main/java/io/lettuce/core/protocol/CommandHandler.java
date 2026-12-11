@@ -45,6 +45,7 @@ import io.lettuce.core.datastructure.queue.HashIndexedQueue;
 import io.lettuce.core.internal.LettuceAssert;
 import io.lettuce.core.internal.LettuceSets;
 import io.lettuce.core.metrics.CommandLatencyRecorder;
+import io.lettuce.core.observation.ObservedCommand;
 import io.lettuce.core.output.CommandOutput;
 import io.lettuce.core.output.PushOutput;
 import io.lettuce.core.resource.ClientResources;
@@ -112,6 +113,8 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
 
     private final boolean tracingEnabled;
 
+    private final boolean observing;
+
     private final DecodeBufferPolicy decodeBufferPolicy;
 
     private final boolean boundedQueues;
@@ -162,6 +165,7 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
         Tracing tracing = clientResources.tracing();
 
         this.tracingEnabled = tracing.isEnabled();
+        this.observing = ObservedCommand.isObserving(ObservedCommand.observationBus(clientResources));
 
         this.decodeBufferPolicy = clientOptions.getDecodeBufferPolicy();
     }
@@ -517,6 +521,15 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
 
             RedisCommand<?, ?, ?> redisCommand = potentiallyWrapLatencyCommand(command);
 
+            if (observing) {
+
+                ObservedCommand<?, ?, ?> observed = ObservedCommand.of(command);
+
+                if (observed != null && channel != null) {
+                    observed.written(command, channel, nanoTime());
+                }
+            }
+
             stack.add(redisCommand);
             if (!promise.isVoid()) {
                 promise.addListener(AddToStack.newInstance(stack, redisCommand));
@@ -782,6 +795,28 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
      * @return
      */
     private boolean decode(ChannelHandlerContext ctx, ByteBuf buffer, RedisCommand<?, ?, ?> command) {
+
+        if (observing) {
+
+            ObservedCommand<?, ?, ?> observed = ObservedCommand.of(command);
+
+            if (observed != null) {
+
+                observed.firstResponse(nanoTime());
+
+                if (!decodeLatencyAware(ctx, buffer, command)) {
+                    return false;
+                }
+
+                observed.replyDecoded(command, channel);
+                return true;
+            }
+        }
+
+        return decodeLatencyAware(ctx, buffer, command);
+    }
+
+    private boolean decodeLatencyAware(ChannelHandlerContext ctx, ByteBuf buffer, RedisCommand<?, ?, ?> command) {
 
         if (latencyMetricsEnabled && command instanceof WithLatency) {
 

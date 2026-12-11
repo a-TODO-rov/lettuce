@@ -24,6 +24,7 @@ import java.util.function.Supplier;
 
 import io.lettuce.core.event.EventBus;
 import io.lettuce.core.event.EventPublisherOptions;
+import io.lettuce.core.event.ImmediateEventBus;
 import io.lettuce.core.metrics.CommandLatencyCollector;
 import io.lettuce.core.metrics.CommandLatencyCollectorOptions;
 import io.lettuce.core.metrics.CommandLatencyRecorder;
@@ -427,5 +428,16 @@ public interface ClientResources {
      * @since 5.1
      */
     Tracing tracing();
+
+    /**
+     * Return the event bus of the internal observation engine. It delivers events synchronously and drops none; subscribers
+     * must not block. This method is part of the internal API and may change without notice.
+     *
+     * @return the observation bus, {@link ImmediateEventBus#none()} if this implementation has none.
+     * @since 8.0
+     */
+    default EventBus observationBus() {
+        return ImmediateEventBus.none();
+    }
 
 }

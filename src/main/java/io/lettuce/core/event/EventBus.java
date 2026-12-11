@@ -55,4 +55,19 @@ public interface EventBus {
         });
     }
 
+    /**
+     * Return whether an event of {@code type} published now could reach a subscriber. A publisher can call this before it
+     * creates an event, to skip creating events nobody receives. Pass {@link Event Event.class} to ask whether the bus has any
+     * subscriber at all.
+     * <p>
+     * The default implementation returns {@code true}, because it does not know the subscribers.
+     *
+     * @param type the event type, must not be {@code null}.
+     * @return {@code true} if an event of {@code type} could reach a subscriber.
+     * @since 8.0
+     */
+    default boolean hasSubscribers(Class<? extends Event> type) {
+        return true;
+    }
+
 }
