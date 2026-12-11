@@ -13,6 +13,8 @@ import static org.mockito.Mockito.when;
 
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 
@@ -21,7 +23,6 @@ import org.junit.jupiter.api.Test;
 
 import io.lettuce.core.RedisCommandExecutionException;
 import io.lettuce.core.codec.StringCodec;
-import io.lettuce.core.event.ImmediateEventBus;
 import io.lettuce.core.output.StatusOutput;
 import io.lettuce.core.protocol.AsyncCommand;
 import io.lettuce.core.protocol.Command;
@@ -38,32 +39,49 @@ class ObservedCommandUnitTests {
 
     private final List<String> events = new ArrayList<>();
 
-    private final ImmediateEventBus bus = new ImmediateEventBus();
+    private final CommandObserver recording = new CommandObserver() {
 
-    {
-        bus.subscribe(CommandObservationStarted.class, event -> events.add("started"));
-        bus.subscribe(CommandObservationWritten.class, event -> events.add("written " + event.getRecord().getAttempts()));
-        bus.subscribe(CommandObservationReplied.class, event -> events.add("decoded"));
-        bus.subscribe(CommandObservationEnded.class, event -> events.add("ended " + errorName(event.getRecord())));
-    }
+        @Override
+        public void started(CommandRecord record) {
+            events.add("started");
+        }
+
+        @Override
+        public void written(CommandRecord record, RedisCommand<?, ?, ?> command, Channel channel) {
+            events.add("written " + record.getAttempts());
+        }
+
+        @Override
+        public void replied(CommandRecord record, RedisCommand<?, ?, ?> command, Channel channel) {
+            events.add("decoded");
+        }
+
+        @Override
+        public void ended(CommandRecord record) {
+            events.add("ended " + errorName(record));
+        }
+
+    };
+
+    private final List<CommandObserver> observers = Collections.singletonList(recording);
 
     @Test
-    void shouldNotObserveWithoutSubscribers() {
+    void shouldNotObserveWithoutObservers() {
 
         AsyncCommand<String, String, String> command = newCommand();
 
-        assertThat(ObservedCommand.observe(command, ImmediateEventBus.none())).isSameAs(command);
+        assertThat(ObservedCommand.observe(command, Collections.emptyList())).isSameAs(command);
         assertThat(events).isEmpty();
     }
 
     @Test
     void shouldStartOnceAndNotObserveTwice() {
 
-        RedisCommand<String, String, String> observed = ObservedCommand.observe(newCommand(), bus);
+        RedisCommand<String, String, String> observed = ObservedCommand.observe(newCommand(), observers);
         RedisCommand<String, String, String> wrapped = new CommandWrapper<>(observed);
 
         assertThat(observed).isInstanceOf(ObservedCommand.class);
-        assertThat(ObservedCommand.observe(wrapped, bus)).isSameAs(wrapped);
+        assertThat(ObservedCommand.observe(wrapped, observers)).isSameAs(wrapped);
         assertThat(ObservedCommand.of(wrapped)).isSameAs(observed);
         assertThat(events).containsExactly("started");
     }
@@ -72,7 +90,7 @@ class ObservedCommandUnitTests {
     void shouldRecordEachMomentThenReportIt() {
 
         AsyncCommand<String, String, String> handle = newCommand();
-        ObservedCommand<?, ?, ?> observed = ObservedCommand.of(ObservedCommand.observe(handle, bus));
+        ObservedCommand<?, ?, ?> observed = ObservedCommand.of(ObservedCommand.observe(handle, observers));
         Channel channel = channel();
 
         observed.written(observed, channel, 10);
@@ -94,7 +112,7 @@ class ObservedCommandUnitTests {
     @Test
     void shouldCountWritesAfterRedirects() {
 
-        ObservedCommand<?, ?, ?> observed = ObservedCommand.of(ObservedCommand.observe(newCommand(), bus));
+        ObservedCommand<?, ?, ?> observed = ObservedCommand.of(ObservedCommand.observe(newCommand(), observers));
         Channel channel = channel();
 
         observed.written(observed, channel, 10);
@@ -110,7 +128,7 @@ class ObservedCommandUnitTests {
     void shouldEndOnceWhenTheApplicationCancelsItsHandle() {
 
         AsyncCommand<String, String, String> handle = newCommand();
-        ObservedCommand<?, ?, ?> observed = ObservedCommand.of(ObservedCommand.observe(handle, bus));
+        ObservedCommand<?, ?, ?> observed = ObservedCommand.of(ObservedCommand.observe(handle, observers));
 
         handle.cancel(true);
         observed.complete();
@@ -124,7 +142,7 @@ class ObservedCommandUnitTests {
 
         // a reactive subscriber's cancel reaches the command the publisher observed
         Command<String, String, String> command = new Command<>(CommandType.GET, new StatusOutput<>(StringCodec.UTF8));
-        ObservedCommand<?, ?, ?> observed = ObservedCommand.of(ObservedCommand.observe(command, bus));
+        ObservedCommand<?, ?, ?> observed = ObservedCommand.of(ObservedCommand.observe(command, observers));
 
         observed.cancel();
 
@@ -135,13 +153,54 @@ class ObservedCommandUnitTests {
     void shouldEndWithTheErrorReply() {
 
         AsyncCommand<String, String, String> handle = newCommand();
-        ObservedCommand<?, ?, ?> observed = ObservedCommand.of(ObservedCommand.observe(handle, bus));
+        ObservedCommand<?, ?, ?> observed = ObservedCommand.of(ObservedCommand.observe(handle, observers));
 
         observed.getOutput().setError("ERR oops");
         observed.complete();
 
         assertThat(events).containsExactly("started", "ended RedisCommandExecutionException");
         assertThat(observed.getRecord().getError()).isInstanceOf(RedisCommandExecutionException.class);
+    }
+
+    @Test
+    void shouldTakeTheEndTimeBeforeTheApplicationCallbacks() {
+
+        AsyncCommand<String, String, String> handle = newCommand();
+        ObservedCommand<?, ?, ?> observed = ObservedCommand.of(ObservedCommand.observe(handle, observers));
+        long[] callbackStart = new long[1];
+        handle.thenRun(() -> callbackStart[0] = System.nanoTime());
+
+        observed.complete();
+
+        assertThat(observed.getRecord().getEndNanoTime()).isLessThanOrEqualTo(callbackStart[0]);
+        assertThat(events).containsExactly("started", "ended ok");
+    }
+
+    @Test
+    void shouldIsolateAFailingObserver() {
+
+        CommandObserver failing = new CommandObserver() {
+
+            @Override
+            public void started(CommandRecord record) {
+                throw new IllegalStateException("boom");
+            }
+
+            @Override
+            public void ended(CommandRecord record) {
+                throw new IllegalStateException("boom");
+            }
+
+        };
+
+        AsyncCommand<String, String, String> handle = newCommand();
+        ObservedCommand<?, ?, ?> observed = ObservedCommand
+                .of(ObservedCommand.observe(handle, Arrays.asList(failing, recording)));
+
+        observed.complete();
+
+        assertThat(events).containsExactly("started", "ended ok");
+        assertThat(handle.isDone()).isTrue();
     }
 
     private static String errorName(CommandRecord record) {

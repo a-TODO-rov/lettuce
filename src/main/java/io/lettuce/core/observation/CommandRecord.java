@@ -13,8 +13,7 @@ import io.lettuce.core.protocol.RedisCommand;
 
 /**
  * What was recorded about one observed command, from its start to its end. Data only: the {@link ObservedCommand} that carries
- * the record updates it and then publishes the matching {@link CommandObservationEvent}. All times are
- * {@link System#nanoTime()} values.
+ * the record updates it and then calls its {@link CommandObserver observers}. All times are {@link System#nanoTime()} values.
  *
  * @since 8.0
  */

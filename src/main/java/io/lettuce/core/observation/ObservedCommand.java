@@ -6,8 +6,10 @@
  */
 package io.lettuce.core.observation;
 
-import io.lettuce.core.event.EventBus;
-import io.lettuce.core.event.ImmediateEventBus;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CancellationException;
+
 import io.lettuce.core.internal.ExceptionFactory;
 import io.lettuce.core.output.CommandOutput;
 import io.lettuce.core.protocol.AsyncCommand;
@@ -15,13 +17,15 @@ import io.lettuce.core.protocol.CommandWrapper;
 import io.lettuce.core.protocol.RedisCommand;
 import io.lettuce.core.resource.ClientResources;
 import io.netty.channel.Channel;
+import io.netty.util.internal.logging.InternalLogger;
+import io.netty.util.internal.logging.InternalLoggerFactory;
 
 /**
- * Carries the {@link CommandRecord} of an observed command through its lifecycle. Every layer that handles the command reports
- * to it: it records what happened and then publishes the matching {@link CommandObservationEvent} on the observation bus.
+ * Carries the {@link CommandRecord} of an observed command and the {@link CommandObserver observers} of the connection that
+ * handles it. Every layer that handles the command reports to it: it records what happened, then calls each observer.
  * <p>
- * Created once per command by {@link #observe(RedisCommand, EventBus)}, where the command's handle reaches Lettuce. A command
- * carries at most one; any layer finds it with {@link #of(RedisCommand)}.
+ * Created once per command by {@link #observe(RedisCommand, List)}, where the command reaches Lettuce. A command carries at
+ * most one; any layer finds it with {@link #of(RedisCommand)}.
  *
  * @param <K> Key type.
  * @param <V> Value type.
@@ -30,53 +34,48 @@ import io.netty.channel.Channel;
  */
 public final class ObservedCommand<K, V, T> extends CommandWrapper<K, V, T> {
 
+    private static final InternalLogger logger = InternalLoggerFactory.getInstance(ObservedCommand.class);
+
     private final CommandRecord record;
 
-    private final EventBus bus;
+    private final List<CommandObserver> observers;
 
-    private ObservedCommand(RedisCommand<K, V, T> command, CommandRecord record, EventBus bus) {
+    private ObservedCommand(RedisCommand<K, V, T> command, CommandRecord record, List<CommandObserver> observers) {
         super(command);
         this.record = record;
-        this.bus = bus;
+        this.observers = observers;
     }
 
     /**
-     * Return the observation bus of {@code resources}.
+     * Return the command observers of {@code resources}.
      *
      * @param resources the client resources, may be {@code null}.
-     * @return the observation bus, {@link ImmediateEventBus#none()} if there is none.
+     * @return the observers, empty if there are none.
      */
-    public static EventBus observationBus(ClientResources resources) {
+    public static List<CommandObserver> observers(ClientResources resources) {
 
-        EventBus bus = resources != null ? resources.observationBus() : null;
-        return bus != null ? bus : ImmediateEventBus.none();
+        List<CommandObserver> observers = resources != null ? resources.commandObservers() : null;
+        return observers != null ? observers : Collections.emptyList();
     }
 
     /**
-     * @param bus the observation bus.
-     * @return {@code true} if a {@link CommandObservationEvent} published on {@code bus} could reach a subscriber.
-     */
-    public static boolean isObserving(EventBus bus) {
-        return bus.hasSubscribers(CommandObservationEvent.class);
-    }
-
-    /**
-     * Start observing {@code command}, unless nothing subscribes to command events or it is already observed. Publishes
-     * {@link CommandObservationStarted}. If the command holds an {@link AsyncCommand}, the handle an application holds, the
-     * observation also ends when that handle completes, so a cancel by the application is seen.
+     * Start observing {@code command}, unless there are no observers or it is already observed. Reports
+     * {@link CommandObserver#started(CommandRecord)}. If the command holds an {@link AsyncCommand}, the handle an application
+     * holds, the observation also ends when that handle completes, so a cancel by the application is seen.
      *
      * @param command the command.
-     * @param bus the observation bus of the connection that handles the command.
+     * @param observers the observers of the connection that handles the command; the list must not change.
      * @return the command to pass on: an {@link ObservedCommand} wrapping {@code command}, or {@code command} itself if it is
-     *         already observed or nothing subscribes.
+     *         already observed or there are no observers.
      */
-    public static <K, V, T> RedisCommand<K, V, T> observe(RedisCommand<K, V, T> command, EventBus bus) {
+    public static <K, V, T> RedisCommand<K, V, T> observe(RedisCommand<K, V, T> command, List<CommandObserver> observers) {
 
-        if (!isObserving(bus) || of(command) != null) {
+        if (observers.isEmpty() || of(command) != null) {
             return command;
         }
 
-        ObservedCommand<K, V, T> observed = new ObservedCommand<>(command, new CommandRecord(command, System.nanoTime()), bus);
+        ObservedCommand<K, V, T> observed = new ObservedCommand<>(command, new CommandRecord(command, System.nanoTime()),
+                observers);
 
         AsyncCommand<?, ?, ?> handle = CommandWrapper.unwrap(command, AsyncCommand.class);
 
@@ -84,8 +83,12 @@ public final class ObservedCommand<K, V, T> extends CommandWrapper<K, V, T> {
             handle.whenComplete((result, error) -> observed.ended(error));
         }
 
-        if (bus.hasSubscribers(CommandObservationStarted.class)) {
-            bus.publish(new CommandObservationStarted(observed.record, command));
+        for (int i = 0; i < observers.size(); i++) {
+            try {
+                observers.get(i).started(observed.record);
+            } catch (RuntimeException e) {
+                observed.failed(observers.get(i), "started", e);
+            }
         }
 
         return observed;
@@ -122,10 +125,15 @@ public final class ObservedCommand<K, V, T> extends CommandWrapper<K, V, T> {
      * @param nanoTime the write time.
      */
     public void written(RedisCommand<?, ?, ?> command, Channel channel, long nanoTime) {
+
         record.written(channel.remoteAddress(), channel.localAddress(), nanoTime);
 
-        if (bus.hasSubscribers(CommandObservationWritten.class)) {
-            bus.publish(new CommandObservationWritten(record, command, channel));
+        for (int i = 0; i < observers.size(); i++) {
+            try {
+                observers.get(i).written(record, command, channel);
+            } catch (RuntimeException e) {
+                failed(observers.get(i), "written", e);
+            }
         }
     }
 
@@ -146,8 +154,12 @@ public final class ObservedCommand<K, V, T> extends CommandWrapper<K, V, T> {
      */
     public void replyDecoded(RedisCommand<?, ?, ?> command, Channel channel) {
 
-        if (bus.hasSubscribers(CommandObservationReplied.class)) {
-            bus.publish(new CommandObservationReplied(record, command, channel));
+        for (int i = 0; i < observers.size(); i++) {
+            try {
+                observers.get(i).replied(record, command, channel);
+            } catch (RuntimeException e) {
+                failed(observers.get(i), "replied", e);
+            }
         }
     }
 
@@ -158,26 +170,68 @@ public final class ObservedCommand<K, V, T> extends CommandWrapper<K, V, T> {
      */
     public void ended(Throwable error) {
 
-        if (record.end(System.nanoTime(), error) && bus.hasSubscribers(CommandObservationEnded.class)) {
-            bus.publish(new CommandObservationEnded(record, this));
+        if (record.end(System.nanoTime(), error)) {
+            notifyEnded();
         }
     }
 
+    // The end time is taken before the wrapped command completes, because completing it runs the application's callbacks.
+
     @Override
-    protected void doOnComplete() {
+    public void complete() {
 
         CommandOutput<K, V, T> output = getOutput();
+        Throwable error = output != null && output.hasError() ? ExceptionFactory.createExecutionException(output.getError())
+                : null;
 
-        if (output != null && output.hasError()) {
-            ended(ExceptionFactory.createExecutionException(output.getError()));
-        } else {
-            ended(null);
+        boolean ended = !isDone() && record.end(System.nanoTime(), error);
+
+        super.complete();
+
+        if (ended) {
+            notifyEnded();
         }
     }
 
     @Override
-    protected void doOnError(Throwable throwable) {
-        ended(throwable);
+    public boolean completeExceptionally(Throwable throwable) {
+
+        boolean ended = !isDone() && record.end(System.nanoTime(), throwable);
+
+        boolean result = super.completeExceptionally(throwable);
+
+        if (ended) {
+            notifyEnded();
+        }
+
+        return result;
+    }
+
+    @Override
+    public void cancel() {
+
+        boolean ended = !isDone() && record.end(System.nanoTime(), new CancellationException());
+
+        super.cancel();
+
+        if (ended) {
+            notifyEnded();
+        }
+    }
+
+    private void notifyEnded() {
+
+        for (int i = 0; i < observers.size(); i++) {
+            try {
+                observers.get(i).ended(record);
+            } catch (RuntimeException e) {
+                failed(observers.get(i), "ended", e);
+            }
+        }
+    }
+
+    private void failed(CommandObserver observer, String moment, RuntimeException e) {
+        logger.warn("CommandObserver {} failed in {} for {}", observer, moment, getType(), e);
     }
 
 }

@@ -20,6 +20,7 @@
 package io.lettuce.core;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -31,12 +32,11 @@ import java.util.regex.Pattern;
 
 import io.lettuce.core.MaintNotificationsConfig.EndpointTypeSource;
 import io.lettuce.core.codec.StringCodec;
-import io.lettuce.core.event.EventBus;
-import io.lettuce.core.event.ImmediateEventBus;
 import io.lettuce.core.internal.ExceptionFactory;
 import io.lettuce.core.internal.Futures;
 import io.lettuce.core.internal.LettuceAssert;
 import io.lettuce.core.internal.LettuceStrings;
+import io.lettuce.core.observation.CommandObserver;
 import io.lettuce.core.observation.ObservedCommand;
 import io.lettuce.core.output.StatusOutput;
 import io.lettuce.core.protocol.AsyncCommand;
@@ -76,18 +76,18 @@ class RedisHandshake implements ConnectionInitializer {
 
     private final EndpointTypeSource endpointTypeSource;
 
-    private final EventBus observationBus;
+    private final List<CommandObserver> observers;
 
     RedisHandshake(ProtocolVersion requestedProtocolVersion, boolean pingOnConnect, ConnectionState connectionState,
             EndpointTypeSource endpointTypeSource) {
-        this(requestedProtocolVersion, pingOnConnect, connectionState, endpointTypeSource, ImmediateEventBus.none());
+        this(requestedProtocolVersion, pingOnConnect, connectionState, endpointTypeSource, Collections.emptyList());
     }
 
     RedisHandshake(ProtocolVersion requestedProtocolVersion, boolean pingOnConnect, ConnectionState connectionState,
-            EndpointTypeSource endpointTypeSource, EventBus observationBus) {
+            EndpointTypeSource endpointTypeSource, List<CommandObserver> observers) {
 
         this.endpointTypeSource = endpointTypeSource;
-        this.observationBus = observationBus;
+        this.observers = observers;
         this.requestedProtocolVersion = requestedProtocolVersion;
         this.pingOnConnect = pingOnConnect;
         this.connectionState = connectionState;
@@ -400,7 +400,7 @@ class RedisHandshake implements ConnectionInitializer {
         List<RedisCommand<?, ?, ?>> observed = new ArrayList<>(commands.size());
 
         for (AsyncCommand<?, ?, ?> command : commands) {
-            observed.add(ObservedCommand.observe(command, observationBus));
+            observed.add(ObservedCommand.observe(command, observers));
         }
 
         CompletionStage<Void> writeFuture = Futures.toCompletionStage(channel.writeAndFlush(observed));
@@ -412,7 +412,7 @@ class RedisHandshake implements ConnectionInitializer {
         AsyncCommand<String, String, T> future = new AsyncCommand<>(command);
 
         // handshake commands bypass the connection's dispatch, so their observation starts here
-        channel.writeAndFlush(ObservedCommand.observe(future, observationBus)).addListener(writeFuture -> {
+        channel.writeAndFlush(ObservedCommand.observe(future, observers)).addListener(writeFuture -> {
 
             if (!writeFuture.isSuccess()) {
                 future.completeExceptionally(writeFuture.cause());

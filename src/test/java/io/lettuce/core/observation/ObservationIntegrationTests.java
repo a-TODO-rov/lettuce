@@ -11,6 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -25,16 +26,17 @@ import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisCommandExecutionException;
 import io.lettuce.core.RedisURI;
 import io.lettuce.core.api.StatefulRedisConnection;
-import io.lettuce.core.Subscription;
 import io.lettuce.core.codec.StringCodec;
 import io.lettuce.core.output.StatusOutput;
 import io.lettuce.core.protocol.AsyncCommand;
 import io.lettuce.core.protocol.Command;
 import io.lettuce.core.protocol.CommandArgs;
 import io.lettuce.core.protocol.CommandType;
+import io.lettuce.core.protocol.RedisCommand;
 import io.lettuce.core.resource.DefaultClientResources;
 import io.lettuce.test.Wait;
 import io.lettuce.test.settings.TestSettings;
+import io.netty.channel.Channel;
 
 /**
  * Integration tests for the observation engine against a standalone Redis.
@@ -42,7 +44,31 @@ import io.lettuce.test.settings.TestSettings;
 @Tag(INTEGRATION_TEST)
 class ObservationIntegrationTests {
 
-    private final List<CommandObservationEvent> events = new CopyOnWriteArrayList<>();
+    private final List<Moment> events = new CopyOnWriteArrayList<>();
+
+    private final CommandObserver recording = new CommandObserver() {
+
+        @Override
+        public void started(CommandRecord record) {
+            events.add(new Moment("started", record));
+        }
+
+        @Override
+        public void written(CommandRecord record, RedisCommand<?, ?, ?> command, Channel channel) {
+            events.add(new Moment("written", record));
+        }
+
+        @Override
+        public void replied(CommandRecord record, RedisCommand<?, ?, ?> command, Channel channel) {
+            events.add(new Moment("replied", record));
+        }
+
+        @Override
+        public void ended(CommandRecord record) {
+            events.add(new Moment("ended", record));
+        }
+
+    };
 
     private DefaultClientResources resources;
 
@@ -50,19 +76,16 @@ class ObservationIntegrationTests {
 
     private StatefulRedisConnection<String, String> connection;
 
-    private Subscription registration;
-
     @BeforeEach
     void before() {
 
-        resources = DefaultClientResources.create();
-        registration = resources.observationBus().subscribe(CommandObservationEvent.class, events::add);
+        resources = DefaultClientResources.builder().commandObservers(Collections.singletonList(recording)).build();
 
         client = RedisClient.create(resources, RedisURI.create(TestSettings.host(), TestSettings.port()));
         connection = client.connect();
 
         // the handshake's commands may end just after connect returns: wait for them, then drop them
-        Wait.untilTrue(() -> count(CommandObservationStarted.class) == count(CommandObservationEnded.class)).waitOrTimeout();
+        Wait.untilTrue(() -> count("started") == count("ended")).waitOrTimeout();
         events.clear();
     }
 
@@ -79,7 +102,7 @@ class ObservationIntegrationTests {
         connection.async().set("key", "value").get(5, TimeUnit.SECONDS);
 
         assertLifecycle(CommandType.SET);
-        CommandRecord record = events.get(0).getRecord();
+        CommandRecord record = events.get(0).record;
         assertThat(record.getAttempts()).isEqualTo(1);
         assertThat(record.getError()).isNull();
         assertThat(record.getEndNanoTime()).isGreaterThanOrEqualTo(record.getFirstResponseNanoTime());
@@ -127,32 +150,50 @@ class ObservationIntegrationTests {
                 .isInstanceOf(RedisCommandExecutionException.class);
 
         assertLifecycle(CommandType.LPUSH);
-        assertThat(events.get(3).getRecord().getError()).isInstanceOf(RedisCommandExecutionException.class);
+        assertThat(events.get(3).record.getError()).isInstanceOf(RedisCommandExecutionException.class);
     }
 
     @Test
-    void shouldStopReportingAfterClose() {
+    void shouldNotCountTheApplicationCallbackInTheDuration() throws Exception {
 
-        registration.close();
+        connection.async().set("key", "value").thenRun(() -> {
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }).toCompletableFuture().get(5, TimeUnit.SECONDS);
 
-        connection.sync().get("key");
-
-        assertThat(events).isEmpty();
+        assertLifecycle(CommandType.SET);
+        CommandRecord record = events.get(0).record;
+        assertThat(TimeUnit.NANOSECONDS.toMillis(record.getEndNanoTime() - record.getStartNanoTime())).isLessThan(200);
     }
 
-    private long count(Class<? extends CommandObservationEvent> type) {
-        return events.stream().filter(type::isInstance).count();
+    private long count(String moment) {
+        return events.stream().filter(event -> event.name.equals(moment)).count();
     }
 
     private void assertLifecycle(CommandType type) {
 
         Wait.untilEquals(4, events::size).waitOrTimeout();
 
-        assertThat(events.stream().map(Object::getClass).collect(Collectors.toList())).containsExactly(
-                CommandObservationStarted.class, CommandObservationWritten.class, CommandObservationReplied.class,
-                CommandObservationEnded.class);
-        assertThat(events).allMatch(event -> event.getRecord() == events.get(0).getRecord());
-        assertThat(events.get(0).getRecord().getCommand().getType()).isEqualTo(type);
+        assertThat(events.stream().map(event -> event.name).collect(Collectors.toList())).containsExactly("started", "written",
+                "replied", "ended");
+        assertThat(events).allMatch(event -> event.record == events.get(0).record);
+        assertThat(events.get(0).record.getCommand().getType()).isEqualTo(type);
+    }
+
+    static class Moment {
+
+        final String name;
+
+        final CommandRecord record;
+
+        Moment(String name, CommandRecord record) {
+            this.name = name;
+            this.record = record;
+        }
+
     }
 
 }

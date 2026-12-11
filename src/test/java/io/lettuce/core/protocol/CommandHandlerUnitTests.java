@@ -62,9 +62,8 @@ import io.lettuce.core.RedisException;
 import io.lettuce.core.api.push.PushListener;
 import io.lettuce.core.api.push.PushMessage;
 import io.lettuce.core.codec.StringCodec;
-import io.lettuce.core.event.ImmediateEventBus;
-import io.lettuce.core.observation.CommandObservationReplied;
-import io.lettuce.core.observation.CommandObservationWritten;
+import io.lettuce.core.observation.CommandObserver;
+import io.lettuce.core.observation.CommandRecord;
 import io.lettuce.core.observation.ObservedCommand;
 import io.lettuce.core.metrics.CommandLatencyCollector;
 import io.lettuce.core.output.KeyValueListOutput;
@@ -495,11 +494,21 @@ class CommandHandlerUnitTests {
     void shouldReportWritesAndRepliesOfObservedCommands() throws Exception {
 
         List<String> seen = new ArrayList<>();
-        ImmediateEventBus bus = new ImmediateEventBus();
-        bus.subscribe(CommandObservationWritten.class, event -> seen.add("written " + event.getRecord().getAttempts()));
-        bus.subscribe(CommandObservationReplied.class, event -> seen.add("decoded"));
+        List<CommandObserver> observers = Collections.singletonList(new CommandObserver() {
 
-        when(clientResources.observationBus()).thenReturn(bus);
+            @Override
+            public void written(CommandRecord record, RedisCommand<?, ?, ?> command, Channel channel) {
+                seen.add("written " + record.getAttempts());
+            }
+
+            @Override
+            public void replied(CommandRecord record, RedisCommand<?, ?, ?> command, Channel channel) {
+                seen.add("decoded");
+            }
+
+        });
+
+        when(clientResources.commandObservers()).thenReturn(observers);
         sut = new CommandHandler(ClientOptions.create(), clientResources, endpoint);
 
         ChannelPromise channelPromise = new DefaultChannelPromise(channel, ImmediateEventExecutor.INSTANCE);
@@ -508,7 +517,7 @@ class CommandHandlerUnitTests {
         sut.channelRegistered(context);
         sut.channelActive(context);
 
-        RedisCommand<String, String, String> observed = ObservedCommand.observe(command, bus);
+        RedisCommand<String, String, String> observed = ObservedCommand.observe(command, observers);
         sut.write(context, observed, channelPromise);
         sut.channelRead(context, Unpooled.wrappedBuffer("+OK\r\n".getBytes()));
 

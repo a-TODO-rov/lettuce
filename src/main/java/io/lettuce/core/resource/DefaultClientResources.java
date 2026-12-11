@@ -19,6 +19,9 @@
  */
 package io.lettuce.core.resource;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
@@ -26,7 +29,6 @@ import io.lettuce.core.event.DefaultEventBus;
 import io.lettuce.core.event.DefaultEventPublisherOptions;
 import io.lettuce.core.event.EventBus;
 import io.lettuce.core.event.EventPublisherOptions;
-import io.lettuce.core.event.ImmediateEventBus;
 import io.lettuce.core.event.metrics.DefaultCommandLatencyEventPublisher;
 import io.lettuce.core.event.metrics.MetricEventPublisher;
 import io.lettuce.core.internal.LettuceAssert;
@@ -38,6 +40,7 @@ import io.lettuce.core.metrics.DefaultCommandLatencyCollector;
 import io.lettuce.core.metrics.DefaultCommandLatencyCollectorOptions;
 import io.lettuce.core.metrics.MetricCollector;
 import io.lettuce.core.resource.Delay.StatefulDelay;
+import io.lettuce.core.observation.CommandObserver;
 import io.lettuce.core.tracing.Tracing;
 import io.netty.channel.socket.SocketChannel;
 import io.netty.resolver.AddressResolverGroup;
@@ -171,7 +174,7 @@ public class DefaultClientResources implements ClientResources {
 
     private final Tracing tracing;
 
-    private final EventBus observationBus;
+    private final List<CommandObserver> commandObservers;
 
     private volatile boolean shutdownCalled = false;
 
@@ -268,7 +271,7 @@ public class DefaultClientResources implements ClientResources {
         reconnectDelay = builder.reconnectDelay;
         nettyCustomizer = builder.nettyCustomizer;
         tracing = builder.tracing;
-        observationBus = builder.observationBus;
+        commandObservers = builder.commandObservers;
 
         if (!sharedTimer && timer instanceof HashedWheelTimer) {
             ((HashedWheelTimer) timer).start();
@@ -334,7 +337,7 @@ public class DefaultClientResources implements ClientResources {
 
         private Tracing tracing = Tracing.disabled();
 
-        private EventBus observationBus = new ImmediateEventBus();
+        private List<CommandObserver> commandObservers = Collections.emptyList();
 
         private AddressResolverGroup<?> addressResolverGroup = DEFAULT_ADDRESS_RESOLVER_GROUP;
 
@@ -645,19 +648,19 @@ public class DefaultClientResources implements ClientResources {
         }
 
         /**
-         * Sets the event bus of the internal observation engine, for example to share one bus between several client resources.
-         * By default each instance has its own {@link ImmediateEventBus}. The bus must deliver events synchronously: the
-         * observation engine relies on it. This method is part of the internal API and may change without notice.
+         * Sets the command observers of the internal observation engine, called in this order for each observed command.
+         * Connections read them once, when they are created. None by default. This method is part of the internal API and may
+         * change without notice.
          *
-         * @param observationBus the observation bus, must not be {@code null}.
+         * @param commandObservers the observers, must not be {@code null}.
          * @return this
          * @since 8.0
          */
-        public Builder observationBus(EventBus observationBus) {
+        public Builder commandObservers(List<CommandObserver> commandObservers) {
 
-            LettuceAssert.notNull(observationBus, "Observation EventBus must not be null");
+            LettuceAssert.notNull(commandObservers, "CommandObservers must not be null");
 
-            this.observationBus = observationBus;
+            this.commandObservers = Collections.unmodifiableList(new ArrayList<>(commandObservers));
             return this;
         }
 
@@ -704,7 +707,7 @@ public class DefaultClientResources implements ClientResources {
                 .threadFactoryProvider(threadFactoryProvider).timer(timer()).tracing(tracing())
                 .addressResolverGroup(addressResolverGroup());
 
-        builder.observationBus(observationBus);
+        builder.commandObservers(commandObservers);
 
         builder.sharedCommandLatencyCollector = sharedCommandLatencyRecorder;
         builder.sharedEventExecutor = sharedEventExecutor;
@@ -839,8 +842,8 @@ public class DefaultClientResources implements ClientResources {
     }
 
     @Override
-    public EventBus observationBus() {
-        return observationBus;
+    public List<CommandObserver> commandObservers() {
+        return commandObservers;
     }
 
     @Override

@@ -165,7 +165,7 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
         Tracing tracing = clientResources.tracing();
 
         this.tracingEnabled = tracing.isEnabled();
-        this.observing = ObservedCommand.isObserving(ObservedCommand.observationBus(clientResources));
+        this.observing = !ObservedCommand.observers(clientResources).isEmpty();
 
         this.decodeBufferPolicy = clientOptions.getDecodeBufferPolicy();
     }

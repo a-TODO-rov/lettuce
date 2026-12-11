@@ -133,7 +133,7 @@ class RedisPublisher<K, V, T> implements Publisher<T> {
         }
 
         // the observation of a reactive command starts at subscribe; a cancel by the subscriber reaches this command
-        command = ObservedCommand.observe(command, ObservedCommand.observationBus(connection.getResources()));
+        command = ObservedCommand.observe(command, ObservedCommand.observers(connection.getResources()));
 
         RedisSubscription<T> redisSubscription = new RedisSubscription<>(connection, command, dissolve, executor);
         redisSubscription.subscribe(subscriber);

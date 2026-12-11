@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 
@@ -14,7 +15,7 @@ import io.lettuce.core.api.AsyncCloseable;
 import io.lettuce.core.api.StatefulConnection;
 import io.lettuce.core.internal.LettuceAssert;
 import io.lettuce.core.internal.Store;
-import io.lettuce.core.event.EventBus;
+import io.lettuce.core.observation.CommandObserver;
 import io.lettuce.core.observation.ObservedCommand;
 import io.lettuce.core.protocol.CommandExpiryWriter;
 import io.lettuce.core.protocol.CommandWrapper;
@@ -58,7 +59,7 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
 
     private final boolean tracingEnabled;
 
-    private final EventBus observationBus;
+    private final List<CommandObserver> observers;
 
     private final boolean observing;
 
@@ -85,8 +86,8 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
         this.channelWriter = writer;
         this.clientResources = writer.getClientResources();
         this.tracingEnabled = clientResources.tracing().isEnabled();
-        this.observationBus = ObservedCommand.observationBus(clientResources);
-        this.observing = ObservedCommand.isObserving(observationBus);
+        this.observers = ObservedCommand.observers(clientResources);
+        this.observing = !observers.isEmpty();
 
         writer.setConnectionFacade(this);
         setTimeout(timeout);
@@ -199,7 +200,7 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
         }
 
         // the observation of every command starts here, except reactive commands, which start at subscribe in RedisPublisher
-        RedisCommand<K, V, T> cmd = observing ? ObservedCommand.observe(command, observationBus) : command;
+        RedisCommand<K, V, T> cmd = observing ? ObservedCommand.observe(command, observers) : command;
 
         if (tracingEnabled) {
 
@@ -253,7 +254,7 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
         Collection<RedisCommand<K, V, ?>> observed = new ArrayList<>(commands.size());
 
         for (RedisCommand<K, V, ?> command : commands) {
-            observed.add(ObservedCommand.observe(command, observationBus));
+            observed.add(ObservedCommand.observe(command, observers));
         }
 
         return observed;

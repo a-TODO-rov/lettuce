@@ -614,7 +614,7 @@ public abstract class AbstractRedisClient implements BaseRedisClient {
         }
 
         return new RedisHandshake(clientOptions.getConfiguredProtocolVersion(), clientOptions.isPingBeforeActivateConnection(),
-                state, source, ObservedCommand.observationBus(getResources()));
+                state, source, ObservedCommand.observers(getResources()));
     }
 
 }
