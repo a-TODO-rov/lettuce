@@ -10,18 +10,15 @@ import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
-import java.util.function.Consumer;
 
 import io.lettuce.core.LettuceVersion;
 import io.lettuce.core.RedisCommandExecutionException;
-import io.lettuce.core.Subscription;
-import io.lettuce.core.event.EventBus;
-import io.lettuce.core.observation.CommandObservationEnded;
+import io.lettuce.core.observation.CommandObserver;
 import io.lettuce.core.observation.CommandRecord;
 
 /**
- * Turns the end of each observed command into the command metrics of the OpenTelemetry Redis conventions, and records them
- * through a {@link MeterBackend}:
+ * Turns the end of each observed command, as a {@link CommandObserver}, into the command metrics of the OpenTelemetry Redis
+ * conventions, and records them through a {@link MeterBackend}:
  * <ul>
  * <li>{@link #OPERATION_DURATION}: from the start of the command's observation to its end, with the outcome the application
  * sees;</li>
@@ -32,7 +29,7 @@ import io.lettuce.core.observation.CommandRecord;
  *
  * @since 8.0
  */
-public final class CommandMetrics implements Consumer<CommandObservationEnded> {
+public final class CommandMetrics implements CommandObserver {
 
     public static final InstrumentSpec OPERATION_DURATION = InstrumentSpec.histogram("db.client.operation.duration", "s",
             "Duration of database client operations.", 0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 2.5);
@@ -54,21 +51,19 @@ public final class CommandMetrics implements Consumer<CommandObservationEnded> {
     }
 
     /**
-     * Subscribe command metrics recording through {@code backend} to the observation bus {@code bus}.
+     * Create command metrics that record through {@code backend}. Register the result as a command observer of the client
+     * resources.
      *
-     * @param bus the observation bus.
      * @param backend the backend that records.
      * @param customAttributes attributes added to every point.
-     * @return the subscription; closing it stops recording.
+     * @return the command metrics.
      */
-    public static Subscription subscribe(EventBus bus, MeterBackend backend, TelemetryAttributes customAttributes) {
-        return bus.subscribe(CommandObservationEnded.class, new CommandMetrics(backend, customAttributes));
+    public static CommandMetrics create(MeterBackend backend, TelemetryAttributes customAttributes) {
+        return new CommandMetrics(backend, customAttributes);
     }
 
     @Override
-    public void accept(CommandObservationEnded event) {
-
-        CommandRecord record = event.getRecord();
+    public void ended(CommandRecord record) {
 
         TelemetryAttributes attributes = common.and(server(record.getRemoteAddress()))
                 .and("db.operation.name", record.getCommand().getType().toString())
