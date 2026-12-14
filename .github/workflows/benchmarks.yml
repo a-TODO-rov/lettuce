@@ -63,6 +63,11 @@ jobs:
         env:
           JVM_OPTS: -Xmx3200m
           TERM: dumb
+      - name: Keep the raw results (time and bytes per operation)
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmarks-${{ github.sha }}
+          path: benchmarks.json
       - name: Tear down Docker Compose environment
         run: |
           docker compose $COMPOSE_ENV_FILES -f src/test/resources/docker-env/docker-compose.yml down
@@ -72,17 +77,21 @@ jobs:
         with:
           path: ./cache
           key: ${{ runner.os }}-benchmark
+      # Convert JMH's results ourselves, so CommandPathBenchmark's points also carry its bytes per operation
+      - name: Convert benchmark results
+        run: |
+          jq -f .github/scripts/jmh-to-benchmark-data.jq benchmarks.json > benchmark-data.json
       # Run `github-action-benchmark` action
       - name: Store benchmark result
         uses: benchmark-action/github-action-benchmark@v1
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          tool: 'jmh'
+          tool: 'customSmallerIsBetter'
           auto-push: true
           gh-repository: 'github.com/redis/lettuce'
           gh-pages-branch: 'main'
           benchmark-data-dir-path: './docs/static/benchmarks'
-          output-file-path: benchmarks.json
+          output-file-path: benchmark-data.json
           fail-on-alert: false
           alert-threshold: '200%'
           alert-comment-cc-users: '@tishun'

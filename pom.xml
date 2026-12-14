@@ -603,13 +603,13 @@
         <dependency>
             <groupId>org.openjdk.jmh</groupId>
             <artifactId>jmh-core</artifactId>
-            <version>1.21</version>
+            <version>1.36</version>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.openjdk.jmh</groupId>
             <artifactId>jmh-generator-annprocess</artifactId>
-            <version>1.21</version>
+            <version>1.36</version>
             <scope>test</scope>
         </dependency>
 
@@ -1275,13 +1275,13 @@
                 <dependency>
                     <groupId>org.openjdk.jmh</groupId>
                     <artifactId>jmh-core</artifactId>
-                    <version>1.21</version>
+                    <version>1.36</version>
                     <scope>test</scope>
                 </dependency>
                 <dependency>
                     <groupId>org.openjdk.jmh</groupId>
                     <artifactId>jmh-generator-annprocess</artifactId>
-                    <version>1.21</version>
+                    <version>1.36</version>
                     <scope>test</scope>
                 </dependency>
             </dependencies>
@@ -1299,7 +1299,7 @@
                                 <path>
                                     <groupId>org.openjdk.jmh</groupId>
                                     <artifactId>jmh-generator-annprocess</artifactId>
-                                    <version>1.21</version>
+                                    <version>1.36</version>
                                 </path>
                             </annotationProcessorPaths>
                         </configuration>
@@ -1400,6 +1400,11 @@
                               All/all]
                                         -->
                                         <argument>avgt</argument>
+                                        <argument>-prof</argument>
+                                        <!--
+                              Also measure the bytes allocated per operation (gc.alloc.rate.norm).
+                                        -->
+                                        <argument>gc</argument>
                                         <argument>-rf</argument>
                                         <!--
                               Format type for machine-readable results. These
