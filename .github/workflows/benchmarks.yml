@@ -16,9 +16,9 @@ on:
     - cron: '0 1 * * *' # nightly build
   workflow_dispatch:
 
-#permissions:
-  # For commenting alerts on commits
-  # contents: write
+permissions:
+  # test run on the fork: the store step pushes to the bench-test branch
+  contents: write
 
 env:
   # Fork pull requests and Dependabot runs do not receive the Tracebit secret.
@@ -88,11 +88,10 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           tool: 'customSmallerIsBetter'
           auto-push: true
-          gh-repository: 'github.com/redis/lettuce'
-          gh-pages-branch: 'main'
+          gh-repository: 'github.com/a-TODO-rov/lettuce'
+          gh-pages-branch: 'bench-test'
           benchmark-data-dir-path: './docs/static/benchmarks'
           output-file-path: benchmark-data.json
           fail-on-alert: false
           alert-threshold: '200%'
-          alert-comment-cc-users: '@tishun'
           # comment-on-alert: true
