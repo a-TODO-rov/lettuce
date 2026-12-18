@@ -19,6 +19,9 @@
  */
 package io.lettuce.core.resource;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
@@ -37,6 +40,7 @@ import io.lettuce.core.metrics.DefaultCommandLatencyCollector;
 import io.lettuce.core.metrics.DefaultCommandLatencyCollectorOptions;
 import io.lettuce.core.metrics.MetricCollector;
 import io.lettuce.core.resource.Delay.StatefulDelay;
+import io.lettuce.core.observation.CommandObserver;
 import io.lettuce.core.tracing.Tracing;
 import io.netty.channel.socket.SocketChannel;
 import io.netty.resolver.AddressResolverGroup;
@@ -170,6 +174,8 @@ public class DefaultClientResources implements ClientResources {
 
     private final Tracing tracing;
 
+    private final List<CommandObserver> commandObservers;
+
     private volatile boolean shutdownCalled = false;
 
     private volatile boolean shutdownCheck = true;
@@ -265,6 +271,7 @@ public class DefaultClientResources implements ClientResources {
         reconnectDelay = builder.reconnectDelay;
         nettyCustomizer = builder.nettyCustomizer;
         tracing = builder.tracing;
+        commandObservers = builder.commandObservers;
 
         if (!sharedTimer && timer instanceof HashedWheelTimer) {
             ((HashedWheelTimer) timer).start();
@@ -329,6 +336,8 @@ public class DefaultClientResources implements ClientResources {
         private Timer timer;
 
         private Tracing tracing = Tracing.disabled();
+
+        private List<CommandObserver> commandObservers = Collections.emptyList();
 
         private AddressResolverGroup<?> addressResolverGroup = DEFAULT_ADDRESS_RESOLVER_GROUP;
 
@@ -639,6 +648,23 @@ public class DefaultClientResources implements ClientResources {
         }
 
         /**
+         * Sets the command observers of the internal observation engine, called in this order for each observed command.
+         * Connections read them once, when they are created. None by default. This method is part of the internal API and may
+         * change without notice.
+         *
+         * @param commandObservers the observers, must not be {@code null}.
+         * @return this
+         * @since 8.0
+         */
+        public Builder commandObservers(List<CommandObserver> commandObservers) {
+
+            LettuceAssert.notNull(commandObservers, "CommandObservers must not be null");
+
+            this.commandObservers = Collections.unmodifiableList(new ArrayList<>(commandObservers));
+            return this;
+        }
+
+        /**
          * @return a new instance of {@link DefaultClientResources}.
          */
         @Override
@@ -680,6 +706,8 @@ public class DefaultClientResources implements ClientResources {
                 .socketAddressResolver(socketAddressResolver()).nettyCustomizer(nettyCustomizer())
                 .threadFactoryProvider(threadFactoryProvider).timer(timer()).tracing(tracing())
                 .addressResolverGroup(addressResolverGroup());
+
+        builder.commandObservers(commandObservers);
 
         builder.sharedCommandLatencyCollector = sharedCommandLatencyRecorder;
         builder.sharedEventExecutor = sharedEventExecutor;
@@ -811,6 +839,11 @@ public class DefaultClientResources implements ClientResources {
     @Override
     public Tracing tracing() {
         return tracing;
+    }
+
+    @Override
+    public List<CommandObserver> commandObservers() {
+        return commandObservers;
     }
 
     @Override

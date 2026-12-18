@@ -46,6 +46,7 @@ import io.lettuce.core.internal.Exceptions;
 import io.lettuce.core.internal.Futures;
 import io.lettuce.core.internal.LettuceAssert;
 import io.lettuce.core.internal.LettuceStrings;
+import io.lettuce.core.observation.ObservedCommand;
 import io.lettuce.core.protocol.ConnectionWatchdog;
 import io.lettuce.core.protocol.RedisHandshakeHandler;
 import io.lettuce.core.resource.ClientResources;
@@ -613,7 +614,7 @@ public abstract class AbstractRedisClient implements BaseRedisClient {
         }
 
         return new RedisHandshake(clientOptions.getConfiguredProtocolVersion(), clientOptions.isPingBeforeActivateConnection(),
-                state, source);
+                state, source, ObservedCommand.observers(getResources()));
     }
 
 }

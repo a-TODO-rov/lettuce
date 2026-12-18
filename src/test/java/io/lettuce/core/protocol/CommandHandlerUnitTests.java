@@ -31,6 +31,7 @@ import java.net.Inet4Address;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -61,6 +62,9 @@ import io.lettuce.core.RedisException;
 import io.lettuce.core.api.push.PushListener;
 import io.lettuce.core.api.push.PushMessage;
 import io.lettuce.core.codec.StringCodec;
+import io.lettuce.core.observation.CommandObserver;
+import io.lettuce.core.observation.CommandRecord;
+import io.lettuce.core.observation.ObservedCommand;
 import io.lettuce.core.metrics.CommandLatencyCollector;
 import io.lettuce.core.output.KeyValueListOutput;
 import io.lettuce.core.output.StatusOutput;
@@ -484,6 +488,54 @@ class CommandHandlerUnitTests {
         verify(latencyCollector).recordCommandLatency(any(), any(), any(LatencyMeteredCommand.class), gt(0L), gt(0L));
 
         sut.channelUnregistered(context);
+    }
+
+    @Test
+    void shouldReportWritesAndRepliesOfObservedCommands() throws Exception {
+
+        List<String> seen = new ArrayList<>();
+        List<CommandObserver> observers = Collections.singletonList(new CommandObserver() {
+
+            @Override
+            public void written(CommandRecord record, RedisCommand<?, ?, ?> command, Channel channel) {
+                seen.add("written " + record.getAttempts());
+            }
+
+            @Override
+            public void replied(CommandRecord record, RedisCommand<?, ?, ?> command, Channel channel) {
+                seen.add("decoded");
+            }
+
+        });
+
+        when(clientResources.commandObservers()).thenReturn(observers);
+        sut = new CommandHandler(ClientOptions.create(), clientResources, endpoint);
+
+        ChannelPromise channelPromise = new DefaultChannelPromise(channel, ImmediateEventExecutor.INSTANCE);
+        channelPromise.setSuccess();
+
+        sut.channelRegistered(context);
+        sut.channelActive(context);
+
+        RedisCommand<String, String, String> observed = ObservedCommand.observe(command, observers);
+        sut.write(context, observed, channelPromise);
+        sut.channelRead(context, Unpooled.wrappedBuffer("+OK\r\n".getBytes()));
+
+        assertThat(seen).containsExactly("written 1", "decoded");
+        assertThat(ObservedCommand.of(observed).getRecord().getRemoteAddress()).isEqualTo(channel.remoteAddress());
+
+        sut.channelUnregistered(context);
+    }
+
+    @Test
+    void shouldNotLookForObservationWithoutSubscribers() throws Exception {
+
+        when(promise.isVoid()).thenReturn(true);
+
+        sut.write(context, command, promise);
+
+        Boolean observing = (Boolean) ReflectionTestUtils.getField(sut, "observing");
+        assertThat(observing).isFalse();
     }
 
     @Test

@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 
@@ -14,6 +15,8 @@ import io.lettuce.core.api.AsyncCloseable;
 import io.lettuce.core.api.StatefulConnection;
 import io.lettuce.core.internal.LettuceAssert;
 import io.lettuce.core.internal.Store;
+import io.lettuce.core.observation.CommandObserver;
+import io.lettuce.core.observation.ObservedCommand;
 import io.lettuce.core.protocol.CommandExpiryWriter;
 import io.lettuce.core.protocol.CommandWrapper;
 import io.lettuce.core.protocol.ConnectionFacade;
@@ -56,6 +59,10 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
 
     private final boolean tracingEnabled;
 
+    private final List<CommandObserver> observers;
+
+    private final boolean observing;
+
     private final boolean debugEnabled = logger.isDebugEnabled();
 
     protected final Store store = new Store();
@@ -79,6 +86,8 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
         this.channelWriter = writer;
         this.clientResources = writer.getClientResources();
         this.tracingEnabled = clientResources.tracing().isEnabled();
+        this.observers = ObservedCommand.observers(clientResources);
+        this.observing = !observers.isEmpty();
 
         writer.setConnectionFacade(this);
         setTimeout(timeout);
@@ -184,11 +193,14 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
         return closeFuture;
     }
 
-    protected <T> RedisCommand<K, V, T> dispatch(RedisCommand<K, V, T> cmd) {
+    protected <T> RedisCommand<K, V, T> dispatch(RedisCommand<K, V, T> command) {
 
         if (debugEnabled) {
-            logger.debug("dispatching command {}", cmd);
+            logger.debug("dispatching command {}", command);
         }
+
+        // the observation of every command starts here, except reactive commands, which start at subscribe in RedisPublisher
+        RedisCommand<K, V, T> cmd = observing ? ObservedCommand.observe(command, observers) : command;
 
         if (tracingEnabled) {
 
@@ -206,11 +218,13 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
         return channelWriter.write(cmd);
     }
 
-    protected Collection<RedisCommand<K, V, ?>> dispatch(Collection<? extends RedisCommand<K, V, ?>> commands) {
+    protected Collection<RedisCommand<K, V, ?>> dispatch(Collection<? extends RedisCommand<K, V, ?>> toDispatch) {
 
         if (debugEnabled) {
-            logger.debug("dispatching commands {}", commands);
+            logger.debug("dispatching commands {}", toDispatch);
         }
+
+        Collection<? extends RedisCommand<K, V, ?>> commands = observing ? observe(toDispatch) : toDispatch;
 
         if (tracingEnabled) {
 
@@ -233,6 +247,17 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
         }
 
         return channelWriter.write(commands);
+    }
+
+    private Collection<RedisCommand<K, V, ?>> observe(Collection<? extends RedisCommand<K, V, ?>> commands) {
+
+        Collection<RedisCommand<K, V, ?>> observed = new ArrayList<>(commands.size());
+
+        for (RedisCommand<K, V, ?> command : commands) {
+            observed.add(ObservedCommand.observe(command, observers));
+        }
+
+        return observed;
     }
 
     /**
