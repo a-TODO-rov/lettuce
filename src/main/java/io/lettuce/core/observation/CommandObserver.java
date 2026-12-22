@@ -25,7 +25,8 @@ public interface CommandObserver {
 
     /**
      * The observation of a command started: where the command implementation dispatched it, otherwise where its connection
-     * dispatched it; a reactive command at the first demand. Commands Lettuce issues itself are not observed.
+     * dispatched it; a reactive command at the first demand; a command Lettuce issues itself where it is written to the
+     * connection (see {@link CommandRecord#isInternal()}).
      *
      * @param record the record of the command.
      */

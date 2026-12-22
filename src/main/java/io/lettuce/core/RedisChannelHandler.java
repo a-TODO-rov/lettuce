@@ -7,7 +7,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
@@ -18,6 +17,7 @@ import io.lettuce.core.internal.LettuceAssert;
 import io.lettuce.core.internal.Store;
 import io.lettuce.core.observation.CommandObserver;
 import io.lettuce.core.observation.ObservedCommand;
+import io.lettuce.core.observation.ObserverFactory;
 import io.lettuce.core.protocol.CommandExpiryWriter;
 import io.lettuce.core.protocol.CommandWrapper;
 import io.lettuce.core.protocol.ConnectionFacade;
@@ -60,7 +60,7 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
 
     private final boolean tracingEnabled;
 
-    // the observers of this connection, created with the connection
+    // the observers of this connection
     private final List<CommandObserver> observers;
 
     private final boolean debugEnabled = logger.isDebugEnabled();
@@ -85,8 +85,8 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
 
         this.channelWriter = writer;
         this.clientResources = writer.getClientResources();
+        this.observers = ObserverFactory.getObservers(clientResources);
         this.tracingEnabled = clientResources.tracing().isEnabled();
-        this.observers = createObservers(clientResources);
 
         writer.setConnectionFacade(this);
         setTimeout(timeout);
@@ -247,14 +247,6 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
         }
 
         return channelWriter.write(commands);
-    }
-
-    /**
-     * Create the command observers of a connection from its client resources. There are none yet: the observers of the built-in
-     * consumers, such as tracing and metrics, are added here when they are enabled.
-     */
-    private static List<CommandObserver> createObservers(ClientResources resources) {
-        return Collections.emptyList();
     }
 
     /**

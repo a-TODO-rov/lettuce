@@ -35,9 +35,11 @@ import io.lettuce.core.output.StatusOutput;
 import io.lettuce.core.protocol.AsyncCommand;
 import io.lettuce.core.protocol.Command;
 import io.lettuce.core.protocol.CommandArgs;
+import io.lettuce.core.protocol.CommandHandler;
 import io.lettuce.core.protocol.CommandType;
 import io.lettuce.core.protocol.RedisCommand;
 import io.lettuce.core.resource.DefaultClientResources;
+import io.lettuce.test.ConnectionTestUtil;
 import io.lettuce.test.ReflectionTestUtils;
 import io.lettuce.test.Wait;
 import io.lettuce.test.settings.TestSettings;
@@ -54,24 +56,32 @@ class ObservationIntegrationTests {
 
     private final CommandObserver recording = new CommandObserver() {
 
+        // commands Lettuce issues itself, such as the handshake, are left out; CommandHandlerUnitTests covers them
+
         @Override
         public void started(CommandRecord record) {
-            events.add(new Moment("started", record));
+            add("started", record);
         }
 
         @Override
         public void written(CommandRecord record, RedisCommand<?, ?, ?> command, Channel channel) {
-            events.add(new Moment("written", record));
+            add("written", record);
         }
 
         @Override
         public void replied(CommandRecord record, RedisCommand<?, ?, ?> command, Channel channel) {
-            events.add(new Moment("replied", record));
+            add("replied", record);
         }
 
         @Override
         public void ended(CommandRecord record) {
-            events.add(new Moment("ended", record));
+            add("ended", record);
+        }
+
+        private void add(String name, CommandRecord record) {
+            if (!record.isInternal()) {
+                events.add(new Moment(name, record));
+            }
         }
 
     };
@@ -89,7 +99,7 @@ class ObservationIntegrationTests {
 
         client = RedisClient.create(resources, RedisURI.create(TestSettings.host(), TestSettings.port()));
         connection = client.connect();
-        ReflectionTestUtils.setField(connection, "observers", Collections.singletonList(recording));
+        observe(connection, Collections.singletonList(recording));
     }
 
     @AfterEach
@@ -151,40 +161,23 @@ class ObservationIntegrationTests {
     }
 
     @Test
-    void shouldReportToTheObserversOfItsConnectionOnly() {
+    void shouldShareStatelessObserversBetweenConnections() {
 
-        Map<String, List<CommandType>> started = new ConcurrentHashMap<>();
-        StatefulRedisConnection<String, String> first = client.connect();
         StatefulRedisConnection<String, String> second = client.connect();
+        observe(second, Collections.singletonList(recording));
 
         try {
-            ReflectionTestUtils.setField(first, "observers", Collections.singletonList(recording("first", started)));
-            ReflectionTestUtils.setField(second, "observers", Collections.singletonList(recording("second", started)));
-
-            first.sync().ping();
+            connection.sync().ping();
             second.sync().echo("hello");
 
-            assertThat(started.get("first")).containsExactly(CommandType.PING);
-            assertThat(started.get("second")).containsExactly(CommandType.ECHO);
+            Wait.untilEquals(8, events::size).waitOrTimeout();
+
+            assertThat(events.stream().filter(event -> event.name.equals("started"))
+                    .map(event -> event.record.getCommand().getType()).collect(Collectors.toList()))
+                            .containsExactly(CommandType.PING, CommandType.ECHO);
         } finally {
-            first.close();
             second.close();
         }
-    }
-
-    private static CommandObserver recording(String name, Map<String, List<CommandType>> started) {
-
-        List<CommandType> types = new CopyOnWriteArrayList<>();
-        started.put(name, types);
-
-        return new CommandObserver() {
-
-            @Override
-            public void started(CommandRecord record) {
-                types.add((CommandType) record.getCommand().getType());
-            }
-
-        };
     }
 
     @Test
@@ -228,6 +221,19 @@ class ObservationIntegrationTests {
         assertLifecycle(CommandType.SET);
         CommandRecord record = events.get(0).record;
         assertThat(TimeUnit.NANOSECONDS.toMillis(record.getEndNanoTime() - record.getStartNanoTime())).isLessThan(200);
+    }
+
+    /**
+     * Give {@code connection} and the handler of its channel {@code observers}, as if an enabled consumer had created them.
+     * ObserverFactory gives none on this branch.
+     */
+    private static void observe(StatefulRedisConnection<String, String> connection, List<CommandObserver> observers) {
+
+        ReflectionTestUtils.setField(connection, "observers", observers);
+
+        CommandHandler handler = ConnectionTestUtil.getChannel(connection).pipeline().get(CommandHandler.class);
+        ReflectionTestUtils.setField(handler, "wireObservers", observers);
+        ReflectionTestUtils.setField(handler, "observing", true);
     }
 
     private void assertLifecycle(CommandType type) {

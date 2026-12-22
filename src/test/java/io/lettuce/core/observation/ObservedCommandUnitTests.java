@@ -203,6 +203,16 @@ class ObservedCommandUnitTests {
         assertThat(handle.isDone()).isTrue();
     }
 
+    @Test
+    void shouldMarkCommandsObservedAtTheWireAsInternal() {
+
+        CommandRecord application = ObservedCommand.of(ObservedCommand.observe(newCommand(), observers)).getRecord();
+        CommandRecord internal = ObservedCommand.of(ObservedCommand.observeInternal(newCommand(), observers)).getRecord();
+
+        assertThat(application.isInternal()).isFalse();
+        assertThat(internal.isInternal()).isTrue();
+    }
+
     private static String errorName(CommandRecord record) {
         return record.getError() == null ? "ok" : record.getError().getClass().getSimpleName();
     }

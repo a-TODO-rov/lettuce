@@ -30,6 +30,7 @@ import java.time.LocalTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Queue;
@@ -45,7 +46,9 @@ import io.lettuce.core.datastructure.queue.HashIndexedQueue;
 import io.lettuce.core.internal.LettuceAssert;
 import io.lettuce.core.internal.LettuceSets;
 import io.lettuce.core.metrics.CommandLatencyRecorder;
+import io.lettuce.core.observation.CommandObserver;
 import io.lettuce.core.observation.ObservedCommand;
+import io.lettuce.core.observation.ObserverFactory;
 import io.lettuce.core.output.CommandOutput;
 import io.lettuce.core.output.PushOutput;
 import io.lettuce.core.resource.ClientResources;
@@ -113,6 +116,12 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
 
     private final boolean tracingEnabled;
 
+    // whether the connection has command observers; when it has none, nothing is looked up or wrapped per command
+    private final boolean observing;
+
+    // observers of the commands that reach this handler unobserved, the commands Lettuce issues itself
+    private final List<CommandObserver> wireObservers;
+
     private final DecodeBufferPolicy decodeBufferPolicy;
 
     private final boolean boundedQueues;
@@ -146,6 +155,13 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
      * @param clientResources client resources for this connection, must not be {@code null}
      * @param endpoint must not be {@code null}.
      */
+    /**
+     * Initialize a new instance that handles commands from the supplied queue.
+     *
+     * @param clientOptions client options for this connection, must not be {@code null}
+     * @param clientResources client resources for this connection, must not be {@code null}
+     * @param endpoint must not be {@code null}.
+     */
     public CommandHandler(ClientOptions clientOptions, ClientResources clientResources, Endpoint endpoint) {
 
         LettuceAssert.notNull(clientOptions, "ClientOptions must not be null");
@@ -164,6 +180,9 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
 
         this.tracingEnabled = tracing.isEnabled();
 
+        // observers for the commands that reach this handler unobserved
+        this.wireObservers = ObserverFactory.getObservers(clientResources);
+        this.observing = !wireObservers.isEmpty();
         this.decodeBufferPolicy = clientOptions.getDecodeBufferPolicy();
     }
 
@@ -516,12 +535,19 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
                 complete(command);
             }
 
-            RedisCommand<?, ?, ?> redisCommand = potentiallyWrapLatencyCommand(command);
+            RedisCommand<?, ?, ?> toStack = command;
+            ObservedCommand<?, ?, ?> observed = observing ? ObservedCommand.of(command) : null;
 
-            ObservedCommand<?, ?, ?> observed = ObservedCommand.of(command);
+            // a command no start point observed was issued by Lettuce itself: its observation starts here, at the wire
+            if (observing && observed == null && !command.isDone()) {
+                toStack = ObservedCommand.observeInternal(command, wireObservers);
+                observed = (ObservedCommand<?, ?, ?>) toStack;
+            }
+
+            RedisCommand<?, ?, ?> redisCommand = potentiallyWrapLatencyCommand(toStack);
 
             if (observed != null && channel != null) {
-                observed.written(command, channel, nanoTime());
+                observed.written(toStack, channel, nanoTime());
             }
 
             stack.add(redisCommand);
@@ -790,7 +816,7 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
      */
     private boolean decode(ChannelHandlerContext ctx, ByteBuf buffer, RedisCommand<?, ?, ?> command) {
 
-        ObservedCommand<?, ?, ?> observed = ObservedCommand.of(command);
+        ObservedCommand<?, ?, ?> observed = observing ? ObservedCommand.of(command) : null;
 
         if (observed != null) {
 

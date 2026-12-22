@@ -24,9 +24,10 @@ import io.netty.util.internal.logging.InternalLoggerFactory;
  * Carries the {@link CommandRecord} of an observed command and the {@link CommandObserver observers} of the connection that
  * handles it. Every layer that handles the command reports to it: it records what happened, then calls each observer.
  * <p>
- * Created once per application command by {@link #observe(RedisCommand, List)}, where the command reaches Lettuce. Commands
- * Lettuce issues itself (handshake, re-authentication, cluster {@code ASKING}, hash import) are not observed. A command carries
- * at most one; any layer finds it with {@link #of(RedisCommand)}.
+ * Created once per command: for an application command by {@link #observe(RedisCommand, List)}, where the command reaches
+ * Lettuce; for a command Lettuce issues itself (handshake, re-authentication, cluster {@code ASKING}, hash import) by
+ * {@link #observeInternal(RedisCommand, List)}, where it is written to the connection. A command carries at most one; any layer
+ * finds it with {@link #of(RedisCommand)}.
  * <p>
  * This class is part of the internal API and may change without notice.
  *
@@ -63,13 +64,31 @@ public final class ObservedCommand<K, V, T> extends CommandWrapper<K, V, T> {
      *         already observed or there are no observers.
      */
     public static <K, V, T> RedisCommand<K, V, T> observe(RedisCommand<K, V, T> command, List<CommandObserver> observers) {
+        return observe(command, observers, false);
+    }
+
+    /**
+     * Start observing {@code command}, a command Lettuce issues itself, where it is written to the connection. Same as
+     * {@link #observe(RedisCommand, List)}, and the record is marked {@link CommandRecord#isInternal() internal}.
+     *
+     * @param command the command.
+     * @param observers the observers of the connection that writes the command; the list must not change.
+     * @return the command to pass on.
+     */
+    public static <K, V, T> RedisCommand<K, V, T> observeInternal(RedisCommand<K, V, T> command,
+            List<CommandObserver> observers) {
+        return observe(command, observers, true);
+    }
+
+    private static <K, V, T> RedisCommand<K, V, T> observe(RedisCommand<K, V, T> command, List<CommandObserver> observers,
+            boolean internal) {
 
         if (observers.isEmpty() || of(command) != null) {
             return command;
         }
 
-        ObservedCommand<K, V, T> observed = new ObservedCommand<>(command, new CommandRecord(command, System.nanoTime()),
-                observers);
+        ObservedCommand<K, V, T> observed = new ObservedCommand<>(command,
+                new CommandRecord(command, System.nanoTime(), internal), observers);
 
         AsyncCommand<?, ?, ?> handle = CommandWrapper.unwrap(command, AsyncCommand.class);
 

@@ -508,6 +508,8 @@ class CommandHandlerUnitTests {
 
         });
 
+        sut = observingHandler(observers);
+
         ChannelPromise channelPromise = new DefaultChannelPromise(channel, ImmediateEventExecutor.INSTANCE);
         channelPromise.setSuccess();
 
@@ -522,6 +524,96 @@ class CommandHandlerUnitTests {
         assertThat(ObservedCommand.of(observed).getRecord().getRemoteAddress()).isEqualTo(channel.remoteAddress());
 
         sut.channelUnregistered(context);
+    }
+
+    @Test
+    void shouldObserveAnUnobservedCommandAtTheWireAsInternal() throws Exception {
+
+        List<String> seen = new ArrayList<>();
+        sut = observingHandler(Collections.singletonList(new CommandObserver() {
+
+            @Override
+            public void started(CommandRecord record) {
+                seen.add("started internal=" + record.isInternal());
+            }
+
+            @Override
+            public void written(CommandRecord record, RedisCommand<?, ?, ?> command, Channel channel) {
+                seen.add("written");
+            }
+
+            @Override
+            public void ended(CommandRecord record) {
+                seen.add("ended");
+            }
+
+        }));
+        stack = (Queue) ReflectionTestUtils.getField(sut, "stack");
+
+        ChannelPromise channelPromise = new DefaultChannelPromise(channel, ImmediateEventExecutor.INSTANCE);
+        channelPromise.setSuccess();
+
+        sut.channelRegistered(context);
+        sut.channelActive(context);
+
+        sut.write(context, command, channelPromise);
+
+        assertThat(stack).hasSize(1).allMatch(o -> ObservedCommand.of((RedisCommand<?, ?, ?>) o) != null);
+
+        sut.channelRead(context, Unpooled.wrappedBuffer("+OK\r\n".getBytes()));
+
+        assertThat(seen).containsExactly("started internal=true", "written", "ended");
+        assertThat(command.isDone()).isTrue();
+
+        sut.channelUnregistered(context);
+    }
+
+    @Test
+    void shouldNotObserveAnObservedCommandAgainAtTheWire() throws Exception {
+
+        List<String> seen = new ArrayList<>();
+        CommandObserver wire = new CommandObserver() {
+
+            @Override
+            public void started(CommandRecord record) {
+                seen.add("wire");
+            }
+
+        };
+        sut = observingHandler(Collections.singletonList(wire));
+        stack = (Queue) ReflectionTestUtils.getField(sut, "stack");
+        when(promise.isVoid()).thenReturn(true);
+
+        RedisCommand<String, String, String> observed = ObservedCommand.observe(command,
+                Collections.singletonList(new CommandObserver() {
+                }));
+        sut.write(context, observed, promise);
+
+        assertThat(seen).isEmpty();
+        assertThat(ObservedCommand.of((RedisCommand<?, ?, ?>) stack.peek()).getRecord().isInternal()).isFalse();
+    }
+
+    @Test
+    void shouldNotLookForObservedCommandsWithoutObservers() throws Exception {
+
+        when(promise.isVoid()).thenReturn(true);
+
+        RedisCommand<String, String, String> observed = ObservedCommand.observe(command,
+                Collections.singletonList(new CommandObserver() {
+                }));
+        sut.write(context, observed, promise);
+
+        assertThat((Boolean) ReflectionTestUtils.getField(sut, "observing")).isFalse();
+        assertThat(ObservedCommand.of(observed).getRecord().getWriteNanoTime()).isEqualTo(CommandRecord.NOT_SET);
+    }
+
+    // a handler whose connection has observers; ObserverFactory gives none on this branch
+    private CommandHandler observingHandler(List<CommandObserver> observers) {
+
+        CommandHandler handler = new CommandHandler(ClientOptions.create(), clientResources, endpoint);
+        ReflectionTestUtils.setField(handler, "wireObservers", observers);
+        ReflectionTestUtils.setField(handler, "observing", true);
+        return handler;
     }
 
     @Test

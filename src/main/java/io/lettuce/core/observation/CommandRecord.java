@@ -31,6 +31,8 @@ public final class CommandRecord {
 
     private final long startNanoTime;
 
+    private final boolean internal;
+
     // written on the I/O thread, read by listeners that may run on another thread (timeouts, cancellation)
     private volatile int attempts;
 
@@ -50,9 +52,10 @@ public final class CommandRecord {
     @SuppressWarnings("unused")
     private volatile int ended;
 
-    CommandRecord(RedisCommand<?, ?, ?> command, long startNanoTime) {
+    CommandRecord(RedisCommand<?, ?, ?> command, long startNanoTime, boolean internal) {
         this.command = command;
         this.startNanoTime = startNanoTime;
+        this.internal = internal;
     }
 
     void written(SocketAddress remoteAddress, SocketAddress localAddress, long nanoTime) {
@@ -92,6 +95,15 @@ public final class CommandRecord {
      */
     public long getStartNanoTime() {
         return startNanoTime;
+    }
+
+    /**
+     * @return {@code true} if Lettuce issued the command itself (such as a handshake command, a re-authentication, an
+     *         {@code ASKING} or a hash-import command) and its observation started where it was written; {@code false} for a
+     *         command of the application.
+     */
+    public boolean isInternal() {
+        return internal;
     }
 
     /**
@@ -145,8 +157,8 @@ public final class CommandRecord {
 
     @Override
     public String toString() {
-        return getClass().getSimpleName() + " [command=" + command.getType() + ", attempts=" + attempts + ", ended="
-                + (endNanoTime != NOT_SET) + ']';
+        return getClass().getSimpleName() + " [command=" + command.getType() + ", internal=" + internal + ", attempts="
+                + attempts + ", ended=" + (endNanoTime != NOT_SET) + ']';
     }
 
 }
