@@ -14,7 +14,8 @@ import io.netty.channel.Channel;
  * {@link CommandRecord}. Each method does nothing by default, so an observer implements only the moments it needs.
  * <p>
  * Observers run on the thread that reports the moment, often a netty event loop: they must return quickly and must not block.
- * An observer that throws is logged and does not stop the others.
+ * An observer that throws does not stop the others; the first failure of each observer type is logged at WARN level, later ones
+ * at DEBUG level.
  * <p>
  * This interface is part of the internal API and may change without notice.
  *
@@ -23,7 +24,8 @@ import io.netty.channel.Channel;
 public interface CommandObserver {
 
     /**
-     * The observation of a command started: the command reached Lettuce.
+     * The observation of a command started: where the command implementation dispatched it, otherwise where its connection
+     * dispatched it; a reactive command at the first demand. Commands Lettuce issues itself are not observed.
      *
      * @param record the record of the command.
      */

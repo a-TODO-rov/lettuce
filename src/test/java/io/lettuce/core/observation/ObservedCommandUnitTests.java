@@ -140,7 +140,7 @@ class ObservedCommandUnitTests {
     @Test
     void shouldEndWhenTheObservedCommandIsCancelled() {
 
-        // a reactive subscriber's cancel reaches the command the publisher observed
+        // a command without an application handle ends when it is cancelled through its observation, e.g. by the endpoint
         Command<String, String, String> command = new Command<>(CommandType.GET, new StatusOutput<>(StringCodec.UTF8));
         ObservedCommand<?, ?, ?> observed = ObservedCommand.of(ObservedCommand.observe(command, observers));
 

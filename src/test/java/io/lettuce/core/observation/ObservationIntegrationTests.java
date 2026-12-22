@@ -13,14 +13,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.reactivestreams.Subscription;
 
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisCommandExecutionException;
@@ -34,9 +38,11 @@ import io.lettuce.core.protocol.CommandArgs;
 import io.lettuce.core.protocol.CommandType;
 import io.lettuce.core.protocol.RedisCommand;
 import io.lettuce.core.resource.DefaultClientResources;
+import io.lettuce.test.ReflectionTestUtils;
 import io.lettuce.test.Wait;
 import io.lettuce.test.settings.TestSettings;
 import io.netty.channel.Channel;
+import reactor.core.publisher.BaseSubscriber;
 
 /**
  * Integration tests for the observation engine against a standalone Redis.
@@ -79,14 +85,11 @@ class ObservationIntegrationTests {
     @BeforeEach
     void before() {
 
-        resources = DefaultClientResources.builder().commandObservers(Collections.singletonList(recording)).build();
+        resources = DefaultClientResources.create();
 
         client = RedisClient.create(resources, RedisURI.create(TestSettings.host(), TestSettings.port()));
         connection = client.connect();
-
-        // the handshake's commands may end just after connect returns: wait for them, then drop them
-        Wait.untilTrue(() -> count("started") == count("ended")).waitOrTimeout();
-        events.clear();
+        ReflectionTestUtils.setField(connection, "observers", Collections.singletonList(recording));
     }
 
     @AfterEach
@@ -119,11 +122,69 @@ class ObservationIntegrationTests {
     }
 
     @Test
-    void shouldObserveReactiveCommandAtSubscribe() {
+    void shouldObserveReactiveCommandAtDemand() {
 
         connection.reactive().get("key").block(Duration.ofSeconds(5));
 
         assertLifecycle(CommandType.GET);
+    }
+
+    @Test
+    void shouldNotObserveReactiveCommandWithoutDemand() {
+
+        AtomicReference<Subscription> subscription = new AtomicReference<>();
+
+        connection.reactive().get("key").subscribe(new BaseSubscriber<String>() {
+
+            @Override
+            protected void hookOnSubscribe(Subscription s) {
+                subscription.set(s);
+            }
+
+        });
+
+        assertThat(subscription.get()).isNotNull();
+        assertThat(events).isEmpty();
+
+        subscription.get().cancel();
+        assertThat(events).isEmpty();
+    }
+
+    @Test
+    void shouldReportToTheObserversOfItsConnectionOnly() {
+
+        Map<String, List<CommandType>> started = new ConcurrentHashMap<>();
+        StatefulRedisConnection<String, String> first = client.connect();
+        StatefulRedisConnection<String, String> second = client.connect();
+
+        try {
+            ReflectionTestUtils.setField(first, "observers", Collections.singletonList(recording("first", started)));
+            ReflectionTestUtils.setField(second, "observers", Collections.singletonList(recording("second", started)));
+
+            first.sync().ping();
+            second.sync().echo("hello");
+
+            assertThat(started.get("first")).containsExactly(CommandType.PING);
+            assertThat(started.get("second")).containsExactly(CommandType.ECHO);
+        } finally {
+            first.close();
+            second.close();
+        }
+    }
+
+    private static CommandObserver recording(String name, Map<String, List<CommandType>> started) {
+
+        List<CommandType> types = new CopyOnWriteArrayList<>();
+        started.put(name, types);
+
+        return new CommandObserver() {
+
+            @Override
+            public void started(CommandRecord record) {
+                types.add((CommandType) record.getCommand().getType());
+            }
+
+        };
     }
 
     @Test
@@ -167,10 +228,6 @@ class ObservationIntegrationTests {
         assertLifecycle(CommandType.SET);
         CommandRecord record = events.get(0).record;
         assertThat(TimeUnit.NANOSECONDS.toMillis(record.getEndNanoTime() - record.getStartNanoTime())).isLessThan(200);
-    }
-
-    private long count(String moment) {
-        return events.stream().filter(event -> event.name.equals(moment)).count();
     }
 
     private void assertLifecycle(CommandType type) {

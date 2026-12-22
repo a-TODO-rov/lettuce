@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
@@ -59,9 +60,8 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
 
     private final boolean tracingEnabled;
 
+    // the observers of this connection, created with the connection
     private final List<CommandObserver> observers;
-
-    private final boolean observing;
 
     private final boolean debugEnabled = logger.isDebugEnabled();
 
@@ -86,8 +86,7 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
         this.channelWriter = writer;
         this.clientResources = writer.getClientResources();
         this.tracingEnabled = clientResources.tracing().isEnabled();
-        this.observers = ObservedCommand.observers(clientResources);
-        this.observing = !observers.isEmpty();
+        this.observers = createObservers(clientResources);
 
         writer.setConnectionFacade(this);
         setTimeout(timeout);
@@ -199,8 +198,9 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
             logger.debug("dispatching command {}", command);
         }
 
-        // the observation of every command starts here, except reactive commands, which start at subscribe in RedisPublisher
-        RedisCommand<K, V, T> cmd = observing ? ObservedCommand.observe(command, observers) : command;
+        // commands of the command implementations are observed where they are dispatched there; this is the fallback start for
+        // every other command, reactive commands at first demand included
+        RedisCommand<K, V, T> cmd = ObservedCommand.observe(command, observers);
 
         if (tracingEnabled) {
 
@@ -224,7 +224,7 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
             logger.debug("dispatching commands {}", toDispatch);
         }
 
-        Collection<? extends RedisCommand<K, V, ?>> commands = observing ? observe(toDispatch) : toDispatch;
+        Collection<? extends RedisCommand<K, V, ?>> commands = observers.isEmpty() ? toDispatch : observe(toDispatch);
 
         if (tracingEnabled) {
 
@@ -247,6 +247,23 @@ public abstract class RedisChannelHandler<K, V> implements Closeable, Connection
         }
 
         return channelWriter.write(commands);
+    }
+
+    /**
+     * Create the command observers of a connection from its client resources. There are none yet: the observers of the built-in
+     * consumers, such as tracing and metrics, are added here when they are enabled.
+     */
+    private static List<CommandObserver> createObservers(ClientResources resources) {
+        return Collections.emptyList();
+    }
+
+    /**
+     * Return the command observers of this connection. Internal access only.
+     *
+     * @return the observers, empty if there are none.
+     */
+    List<CommandObserver> getCommandObservers() {
+        return observers;
     }
 
     private Collection<RedisCommand<K, V, ?>> observe(Collection<? extends RedisCommand<K, V, ?>> commands) {

@@ -88,7 +88,7 @@ public final class CommandRecord {
     }
 
     /**
-     * @return when the observation started: where the command's handle reached Lettuce.
+     * @return when the observation started, see {@link CommandObserver#started(CommandRecord)}.
      */
     public long getStartNanoTime() {
         return startNanoTime;

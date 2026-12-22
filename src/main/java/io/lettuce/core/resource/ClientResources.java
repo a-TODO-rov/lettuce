@@ -19,8 +19,6 @@
  */
 package io.lettuce.core.resource;
 
-import java.util.Collections;
-import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
@@ -29,7 +27,6 @@ import io.lettuce.core.event.EventPublisherOptions;
 import io.lettuce.core.metrics.CommandLatencyCollector;
 import io.lettuce.core.metrics.CommandLatencyCollectorOptions;
 import io.lettuce.core.metrics.CommandLatencyRecorder;
-import io.lettuce.core.observation.CommandObserver;
 import io.lettuce.core.tracing.Tracing;
 import io.netty.resolver.AddressResolverGroup;
 import io.netty.util.Timer;
@@ -430,16 +427,5 @@ public interface ClientResources {
      * @since 5.1
      */
     Tracing tracing();
-
-    /**
-     * Return the command observers of the internal observation engine. A connection reads them once, when it is created. This
-     * method is part of the internal API and may change without notice.
-     *
-     * @return the command observers, empty if this implementation has none.
-     * @since 8.0
-     */
-    default List<CommandObserver> commandObservers() {
-        return Collections.emptyList();
-    }
 
 }

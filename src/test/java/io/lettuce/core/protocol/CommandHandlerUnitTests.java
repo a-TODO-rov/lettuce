@@ -508,9 +508,6 @@ class CommandHandlerUnitTests {
 
         });
 
-        when(clientResources.commandObservers()).thenReturn(observers);
-        sut = new CommandHandler(ClientOptions.create(), clientResources, endpoint);
-
         ChannelPromise channelPromise = new DefaultChannelPromise(channel, ImmediateEventExecutor.INSTANCE);
         channelPromise.setSuccess();
 
@@ -525,17 +522,6 @@ class CommandHandlerUnitTests {
         assertThat(ObservedCommand.of(observed).getRecord().getRemoteAddress()).isEqualTo(channel.remoteAddress());
 
         sut.channelUnregistered(context);
-    }
-
-    @Test
-    void shouldNotLookForObservationWithoutSubscribers() throws Exception {
-
-        when(promise.isVoid()).thenReturn(true);
-
-        sut.write(context, command, promise);
-
-        Boolean observing = (Boolean) ReflectionTestUtils.getField(sut, "observing");
-        assertThat(observing).isFalse();
     }
 
     @Test

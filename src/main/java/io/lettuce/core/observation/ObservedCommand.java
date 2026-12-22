@@ -6,16 +6,16 @@
  */
 package io.lettuce.core.observation;
 
-import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentHashMap;
 
 import io.lettuce.core.internal.ExceptionFactory;
 import io.lettuce.core.output.CommandOutput;
 import io.lettuce.core.protocol.AsyncCommand;
 import io.lettuce.core.protocol.CommandWrapper;
 import io.lettuce.core.protocol.RedisCommand;
-import io.lettuce.core.resource.ClientResources;
 import io.netty.channel.Channel;
 import io.netty.util.internal.logging.InternalLogger;
 import io.netty.util.internal.logging.InternalLoggerFactory;
@@ -24,8 +24,11 @@ import io.netty.util.internal.logging.InternalLoggerFactory;
  * Carries the {@link CommandRecord} of an observed command and the {@link CommandObserver observers} of the connection that
  * handles it. Every layer that handles the command reports to it: it records what happened, then calls each observer.
  * <p>
- * Created once per command by {@link #observe(RedisCommand, List)}, where the command reaches Lettuce. A command carries at
- * most one; any layer finds it with {@link #of(RedisCommand)}.
+ * Created once per application command by {@link #observe(RedisCommand, List)}, where the command reaches Lettuce. Commands
+ * Lettuce issues itself (handshake, re-authentication, cluster {@code ASKING}, hash import) are not observed. A command carries
+ * at most one; any layer finds it with {@link #of(RedisCommand)}.
+ * <p>
+ * This class is part of the internal API and may change without notice.
  *
  * @param <K> Key type.
  * @param <V> Value type.
@@ -35,6 +38,9 @@ import io.netty.util.internal.logging.InternalLoggerFactory;
 public final class ObservedCommand<K, V, T> extends CommandWrapper<K, V, T> {
 
     private static final InternalLogger logger = InternalLoggerFactory.getInstance(ObservedCommand.class);
+
+    // observer types whose failure was already logged at WARN level
+    private static final Map<Class<?>, Boolean> FAILED_OBSERVER_TYPES = new ConcurrentHashMap<>();
 
     private final CommandRecord record;
 
@@ -47,19 +53,7 @@ public final class ObservedCommand<K, V, T> extends CommandWrapper<K, V, T> {
     }
 
     /**
-     * Return the command observers of {@code resources}.
-     *
-     * @param resources the client resources, may be {@code null}.
-     * @return the observers, empty if there are none.
-     */
-    public static List<CommandObserver> observers(ClientResources resources) {
-
-        List<CommandObserver> observers = resources != null ? resources.commandObservers() : null;
-        return observers != null ? observers : Collections.emptyList();
-    }
-
-    /**
-     * Start observing {@code command}, unless there are no observers or it is already observed. Reports
+     * Start observing {@code command}, an application command, unless there are no observers or it is already observed. Reports
      * {@link CommandObserver#started(CommandRecord)}. If the command holds an {@link AsyncCommand}, the handle an application
      * holds, the observation also ends when that handle completes, so a cancel by the application is seen.
      *
@@ -87,7 +81,7 @@ public final class ObservedCommand<K, V, T> extends CommandWrapper<K, V, T> {
             try {
                 observers.get(i).started(observed.record);
             } catch (RuntimeException e) {
-                observed.failed(observers.get(i), "started", e);
+                failed(observers.get(i), "started", observed.getType(), e);
             }
         }
 
@@ -132,7 +126,7 @@ public final class ObservedCommand<K, V, T> extends CommandWrapper<K, V, T> {
             try {
                 observers.get(i).written(record, command, channel);
             } catch (RuntimeException e) {
-                failed(observers.get(i), "written", e);
+                failed(observers.get(i), "written", getType(), e);
             }
         }
     }
@@ -158,7 +152,7 @@ public final class ObservedCommand<K, V, T> extends CommandWrapper<K, V, T> {
             try {
                 observers.get(i).replied(record, command, channel);
             } catch (RuntimeException e) {
-                failed(observers.get(i), "replied", e);
+                failed(observers.get(i), "replied", getType(), e);
             }
         }
     }
@@ -180,9 +174,7 @@ public final class ObservedCommand<K, V, T> extends CommandWrapper<K, V, T> {
     @Override
     public void complete() {
 
-        CommandOutput<K, V, T> output = getOutput();
-        Throwable error = output != null && output.hasError() ? ExceptionFactory.createExecutionException(output.getError())
-                : null;
+        Throwable error = outputError();
 
         boolean ended = !isDone() && record.end(System.nanoTime(), error);
 
@@ -219,19 +211,33 @@ public final class ObservedCommand<K, V, T> extends CommandWrapper<K, V, T> {
         }
     }
 
+    private Throwable outputError() {
+
+        CommandOutput<K, V, T> output = getOutput();
+
+        return output != null && output.hasError() ? ExceptionFactory.createExecutionException(output.getError()) : null;
+    }
+
     private void notifyEnded() {
 
         for (int i = 0; i < observers.size(); i++) {
             try {
                 observers.get(i).ended(record);
             } catch (RuntimeException e) {
-                failed(observers.get(i), "ended", e);
+                failed(observers.get(i), "ended", getType(), e);
             }
         }
     }
 
-    private void failed(CommandObserver observer, String moment, RuntimeException e) {
-        logger.warn("CommandObserver {} failed in {} for {}", observer, moment, getType(), e);
+    private static void failed(CommandObserver observer, String moment, Object commandType, RuntimeException e) {
+
+        if (FAILED_OBSERVER_TYPES.putIfAbsent(observer.getClass(), Boolean.TRUE) == null) {
+            logger.warn(
+                    "CommandObserver {} failed in {} for {}; later failures of this observer type are logged at DEBUG level",
+                    observer, moment, commandType, e);
+        } else if (logger.isDebugEnabled()) {
+            logger.debug("CommandObserver {} failed in {} for {}", observer, moment, commandType, e);
+        }
     }
 
 }

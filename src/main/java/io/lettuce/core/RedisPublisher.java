@@ -22,6 +22,7 @@ package io.lettuce.core;
 import java.util.Collection;
 import java.util.Objects;
 import java.util.Queue;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.concurrent.atomic.AtomicReference;
@@ -132,9 +133,6 @@ class RedisPublisher<K, V, T> implements Publisher<T> {
             command = commandSupplier.get();
         }
 
-        // the observation of a reactive command starts at subscribe; a cancel by the subscriber reaches this command
-        command = ObservedCommand.observe(command, ObservedCommand.observers(connection.getResources()));
-
         RedisSubscription<T> redisSubscription = new RedisSubscription<>(connection, command, dissolve, executor);
         redisSubscription.subscribe(subscriber);
     }
@@ -193,6 +191,9 @@ class RedisPublisher<K, V, T> implements Publisher<T> {
         volatile boolean allDataRead = false;
 
         volatile RedisSubscriber<? super T> subscriber;
+
+        // the observation of the command, started where the connection dispatches it on the first demand; null until then
+        volatile ObservedCommand<?, ?, ?> observed;
 
         @SuppressWarnings("unchecked")
         RedisSubscription(StatefulConnection<?, ?> connection, RedisCommand<?, ?, T> command, boolean dissolve,
@@ -401,7 +402,27 @@ class RedisPublisher<K, V, T> implements Publisher<T> {
 
         @SuppressWarnings({ "unchecked", "rawtypes" })
         void dispatchCommand() {
-            connection.dispatch((RedisCommand) subscriptionCommand);
+
+            RedisCommand<?, ?, ?> dispatched = connection.dispatch((RedisCommand) subscriptionCommand);
+
+            observed = ObservedCommand.of(dispatched);
+
+            // a cancel that ran while the command was dispatched did not see the observation yet
+            if (command.isCancelled()) {
+                endCancelledObservation();
+            }
+        }
+
+        /**
+         * End the observation of a cancelled command, if it was dispatched. Only the first end counts.
+         */
+        void endCancelledObservation() {
+
+            ObservedCommand<?, ?, ?> observed = this.observed;
+
+            if (observed != null) {
+                observed.ended(new CancellationException());
+            }
         }
 
         void checkOnDataAvailable() {
@@ -682,6 +703,7 @@ class RedisPublisher<K, V, T> implements Publisher<T> {
         void cancel(RedisSubscription<?> subscription) {
 
             subscription.command.cancel();
+            subscription.endCancelledObservation();
             if (subscription.changeState(this, COMPLETED)) {
                 readData(subscription);
             }

@@ -113,8 +113,6 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
 
     private final boolean tracingEnabled;
 
-    private final boolean observing;
-
     private final DecodeBufferPolicy decodeBufferPolicy;
 
     private final boolean boundedQueues;
@@ -165,7 +163,6 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
         Tracing tracing = clientResources.tracing();
 
         this.tracingEnabled = tracing.isEnabled();
-        this.observing = !ObservedCommand.observers(clientResources).isEmpty();
 
         this.decodeBufferPolicy = clientOptions.getDecodeBufferPolicy();
     }
@@ -521,13 +518,10 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
 
             RedisCommand<?, ?, ?> redisCommand = potentiallyWrapLatencyCommand(command);
 
-            if (observing) {
+            ObservedCommand<?, ?, ?> observed = ObservedCommand.of(command);
 
-                ObservedCommand<?, ?, ?> observed = ObservedCommand.of(command);
-
-                if (observed != null && channel != null) {
-                    observed.written(command, channel, nanoTime());
-                }
+            if (observed != null && channel != null) {
+                observed.written(command, channel, nanoTime());
             }
 
             stack.add(redisCommand);
@@ -796,21 +790,18 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
      */
     private boolean decode(ChannelHandlerContext ctx, ByteBuf buffer, RedisCommand<?, ?, ?> command) {
 
-        if (observing) {
+        ObservedCommand<?, ?, ?> observed = ObservedCommand.of(command);
 
-            ObservedCommand<?, ?, ?> observed = ObservedCommand.of(command);
+        if (observed != null) {
 
-            if (observed != null) {
+            observed.firstResponse(nanoTime());
 
-                observed.firstResponse(nanoTime());
-
-                if (!decodeLatencyAware(ctx, buffer, command)) {
-                    return false;
-                }
-
-                observed.replyDecoded(command, channel);
-                return true;
+            if (!decodeLatencyAware(ctx, buffer, command)) {
+                return false;
             }
+
+            observed.replyDecoded(command, channel);
+            return true;
         }
 
         return decodeLatencyAware(ctx, buffer, command);

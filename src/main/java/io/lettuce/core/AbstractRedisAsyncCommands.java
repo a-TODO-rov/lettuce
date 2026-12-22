@@ -54,6 +54,8 @@ import io.lettuce.core.models.stream.ClaimedMessages;
 import io.lettuce.core.models.stream.PendingMessage;
 import io.lettuce.core.models.stream.PendingMessages;
 import io.lettuce.core.models.stream.StreamEntryDeletionResult;
+import io.lettuce.core.observation.CommandObserver;
+import io.lettuce.core.observation.ObservedCommand;
 import io.lettuce.core.output.CommandOutput;
 import io.lettuce.core.output.KeyStreamingChannel;
 import io.lettuce.core.output.KeyValueStreamingChannel;
@@ -110,6 +112,7 @@ import io.lettuce.core.vector.VectorMetadata;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -918,7 +921,28 @@ public abstract class AbstractRedisAsyncCommands<K, V> implements RedisAclAsyncC
 
     public <T> AsyncCommand<K, V, T> dispatch(RedisCommand<K, V, T> cmd) {
         AsyncCommand<K, V, T> asyncCommand = new AsyncCommand<>(cmd);
-        RedisCommand<K, V, T> dispatched = connection.dispatch(asyncCommand);
+
+        // the observation of a command starts here, before the connection prepares it (for example for a transaction)
+        List<CommandObserver> observers = connection instanceof RedisChannelHandler
+                ? ((RedisChannelHandler<?, ?>) connection).getCommandObservers()
+                : Collections.emptyList();
+        RedisCommand<K, V, T> toDispatch = ObservedCommand.observe(asyncCommand, observers);
+
+        RedisCommand<K, V, T> dispatched;
+
+        try {
+            dispatched = connection.dispatch(toDispatch);
+        } catch (RuntimeException e) {
+
+            ObservedCommand<?, ?, ?> observed = ObservedCommand.of(toDispatch);
+
+            if (observed != null) {
+                observed.ended(e);
+            }
+
+            throw e;
+        }
+
         if (dispatched instanceof AsyncCommand) {
             return (AsyncCommand<K, V, T>) dispatched;
         }
