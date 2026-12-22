@@ -12,6 +12,8 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 import io.lettuce.core.resource.ClientResources;
+import io.lettuce.core.tracing.Tracing;
+import io.lettuce.core.tracing.TracingCommandObserver;
 
 /**
  * The single place that decides which {@link CommandObserver command observers} exist. Observers hold no state, so one set per
@@ -42,10 +44,16 @@ public final class ObserverFactory {
     }
 
     /**
-     * Create the observers of {@code resources}. There are none yet: the observers of the built-in consumers, such as tracing
-     * and metrics, are added here when they are enabled.
+     * Create the observers of {@code resources}: one for {@link Tracing} if it is enabled.
      */
     private static List<CommandObserver> createObservers(ClientResources resources) {
+
+        Tracing tracing = resources.tracing();
+
+        if (tracing != null && tracing.isEnabled()) {
+            return Collections.singletonList(TracingCommandObserver.create(tracing));
+        }
+
         return Collections.emptyList();
     }
 

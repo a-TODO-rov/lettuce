@@ -32,6 +32,7 @@ import io.lettuce.core.protocol.RedisCommand;
 import io.lettuce.core.resource.ClientResources;
 import io.lettuce.core.resource.DefaultClientResources;
 import io.lettuce.core.tracing.Tracing;
+import io.lettuce.core.tracing.TracingCommandObserver;
 import io.lettuce.test.ReflectionTestUtils;
 
 /**
@@ -53,6 +54,22 @@ class ConnectionCommandObserversUnitTests {
     @Test
     void shouldHaveNoObserversWithOtherClientResources() {
         assertThat(connection(mock(ClientResources.class)).getCommandObservers()).isEmpty();
+    }
+
+    @Test
+    void shouldObserveWithTheTracingObserverWhenTracingIsEnabled() {
+
+        ClientResources resources = mock(ClientResources.class);
+        Tracing tracing = mock(Tracing.class);
+        when(tracing.isEnabled()).thenReturn(true);
+        when(resources.tracing()).thenReturn(tracing);
+
+        RedisChannelWriter writer = mock(RedisChannelWriter.class);
+        when(writer.getClientResources()).thenReturn(resources);
+        StatefulRedisConnectionImpl<String, String> connection = new StatefulRedisConnectionImpl<>(writer,
+                mock(PushHandler.class), StringCodec.UTF8, Duration.ofSeconds(5));
+
+        assertThat(connection.getCommandObservers()).hasSize(1).hasOnlyElementsOfType(TracingCommandObserver.class);
     }
 
     @Test
