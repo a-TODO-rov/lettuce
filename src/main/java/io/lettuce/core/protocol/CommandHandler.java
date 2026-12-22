@@ -52,10 +52,6 @@ import io.lettuce.core.observation.ObserverFactory;
 import io.lettuce.core.output.CommandOutput;
 import io.lettuce.core.output.PushOutput;
 import io.lettuce.core.resource.ClientResources;
-import io.lettuce.core.tracing.TraceContext;
-import io.lettuce.core.tracing.TraceContextProvider;
-import io.lettuce.core.tracing.Tracer;
-import io.lettuce.core.tracing.Tracing;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelDuplexHandler;
@@ -114,8 +110,6 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
 
     private final boolean latencyMetricsEnabled;
 
-    private final boolean tracingEnabled;
-
     // whether the connection has command observers; when it has none, nothing is looked up or wrapped per command
     private final boolean observing;
 
@@ -146,8 +140,6 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
 
     private boolean pristine;
 
-    private Tracing.Endpoint tracedEndpoint;
-
     /**
      * Initialize a new instance that handles commands from the supplied queue.
      *
@@ -175,10 +167,6 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
         this.latencyMetricsEnabled = commandLatencyRecorder.isEnabled();
         this.boundedQueues = clientOptions.getRequestQueueSize() != Integer.MAX_VALUE;
         this.stack = clientOptions.isUseHashIndexedQueue() ? new HashIndexedQueue<>() : new ArrayDeque<>();
-
-        Tracing tracing = clientResources.tracing();
-
-        this.tracingEnabled = tracing.isEnabled();
 
         // observers for the commands that reach this handler unobserved
         this.wireObservers = ObserverFactory.getObservers(clientResources);
@@ -346,8 +334,6 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
 
         setState(LifecycleState.CONNECTED);
 
-        tracedEndpoint = clientResources.tracing().createEndpoint(ctx.channel().remoteAddress());
-
         endpoint.notifyChannelActive(ctx.channel());
         super.channelActive(ctx);
 
@@ -384,7 +370,6 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
             return;
         }
 
-        tracedEndpoint = null;
         setState(LifecycleState.DISCONNECTED);
         setState(LifecycleState.DEACTIVATING);
 
@@ -448,9 +433,8 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
             return;
         }
 
+        // spans start from the observation engine, see TracingCommandObserver
         addToStack(command, promise);
-
-        attachTracing(ctx, command);
 
         ctx.write(command, promise);
     }
@@ -480,7 +464,6 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
         }
 
         for (RedisCommand<?, ?, ?> command : deduplicated) {
-            attachTracing(ctx, command);
             addToStack(command, promise);
         }
 
@@ -488,37 +471,6 @@ public class CommandHandler extends ChannelDuplexHandler implements HasQueuedCom
             ctx.write(deduplicated, promise);
         } else {
             promise.trySuccess();
-        }
-    }
-
-    private void attachTracing(ChannelHandlerContext ctx, RedisCommand<?, ?, ?> command) {
-
-        if (!tracingEnabled || !(command instanceof CompleteableCommand)) {
-            return;
-        }
-
-        TracedCommand<?, ?, ?> traced = CommandWrapper.unwrap(command, TracedCommand.class);
-        TraceContextProvider provider = (traced == null ? clientResources.tracing().initialTraceContextProvider() : traced);
-        Tracer tracer = clientResources.tracing().getTracerProvider().getTracer();
-
-        if (provider != null) {
-
-            TraceContext context = provider.getTraceContext();
-
-            Tracer.Span span = tracer.nextSpan(context);
-            span.name(command.getType().toString());
-
-            if (tracedEndpoint != null) {
-                span.remoteEndpoint(tracedEndpoint);
-            } else {
-                span.remoteEndpoint(clientResources.tracing().createEndpoint(ctx.channel().remoteAddress()));
-            }
-
-            span.start(command);
-
-            if (traced != null) {
-                traced.setSpan(span);
-            }
         }
     }
 

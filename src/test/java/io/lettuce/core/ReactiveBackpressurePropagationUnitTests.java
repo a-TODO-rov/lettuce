@@ -28,7 +28,6 @@ import io.lettuce.core.protocol.CommandType;
 import io.lettuce.core.protocol.Endpoint;
 import io.lettuce.core.protocol.RedisCommand;
 import io.lettuce.core.resource.ClientResources;
-import io.lettuce.core.tracing.Tracing;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.channel.local.LocalAddress;
@@ -61,7 +60,6 @@ class ReactiveBackpressurePropagationUnitTests {
     void before() {
 
         when(clientResources.commandLatencyRecorder()).thenReturn(latencyCollector);
-        when(clientResources.tracing()).thenReturn(Tracing.disabled());
         when(statefulConnection.dispatch(any(RedisCommand.class))).thenAnswer(invocation -> {
 
             RedisCommand command = (RedisCommand) invocation.getArguments()[0];
