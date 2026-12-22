@@ -11,7 +11,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
-import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
@@ -19,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import io.lettuce.core.metrics.MicrometerMetrics;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisCommandExecutionException;
 import io.lettuce.core.RedisURI;
@@ -32,10 +32,10 @@ import io.micrometer.core.instrument.search.Search;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 /**
- * Integration tests for {@link CommandMetrics} with {@link MicrometerMeterBackend} against a standalone Redis.
+ * Integration tests for {@link CommandMetricsObserver} with {@link MicrometerMetrics} against a standalone Redis.
  */
 @Tag(INTEGRATION_TEST)
-class CommandMetricsIntegrationTests {
+class CommandMetricsObserverIntegrationTests {
 
     private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
 
@@ -48,9 +48,7 @@ class CommandMetricsIntegrationTests {
     @BeforeEach
     void before() {
 
-        resources = DefaultClientResources.builder().commandObservers(Collections
-                .singletonList(CommandMetrics.create(MicrometerMeterBackend.create(registry), TelemetryAttributes.empty())))
-                .build();
+        resources = DefaultClientResources.builder().metrics(MicrometerMetrics.create(registry)).build();
 
         client = RedisClient.create(resources, RedisURI.create(TestSettings.host(), TestSettings.port()));
         connection = client.connect();
@@ -87,14 +85,14 @@ class CommandMetricsIntegrationTests {
 
         Wait.untilEquals(1L, () -> durations(duration("LPUSH").tag("error.type", "WRONGTYPE"))).waitOrTimeout();
 
-        Counter errors = registry.find(CommandMetrics.ERRORS.getName()).tag("db.operation.name", "LPUSH")
+        Counter errors = registry.find(CommandMetricsObserver.ERRORS.getName()).tag("db.operation.name", "LPUSH")
                 .tag("redis.client.errors.category", "server").counter();
         assertThat(errors).isNotNull();
         assertThat(errors.count()).isEqualTo(1);
     }
 
     private Search duration(String operation) {
-        return registry.find(CommandMetrics.OPERATION_DURATION.getName()).tag("db.operation.name", operation);
+        return registry.find(CommandMetricsObserver.OPERATION_DURATION.getName()).tag("db.operation.name", operation);
     }
 
     private static long durations(Search search) {

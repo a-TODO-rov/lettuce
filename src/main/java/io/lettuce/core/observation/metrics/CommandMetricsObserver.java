@@ -13,23 +13,29 @@ import java.util.concurrent.ExecutionException;
 
 import io.lettuce.core.LettuceVersion;
 import io.lettuce.core.RedisCommandExecutionException;
+import io.lettuce.core.metrics.InstrumentSpec;
+import io.lettuce.core.metrics.Metrics;
+import io.lettuce.core.metrics.TelemetryAttributes;
 import io.lettuce.core.observation.CommandObserver;
 import io.lettuce.core.observation.CommandRecord;
 
 /**
  * Turns the end of each observed command, as a {@link CommandObserver}, into the command metrics of the OpenTelemetry Redis
- * conventions, and records them through a {@link MeterBackend}:
+ * conventions, and records them through a {@link Metrics}:
  * <ul>
  * <li>{@link #OPERATION_DURATION}: from the start of the command's observation to its end, with the outcome the application
  * sees;</li>
  * <li>{@link #ERRORS}: one count if the command ended with an error.</li>
  * </ul>
  * It reads only the command's {@link CommandRecord}: the record holds the facts, this class decides the metrics, the backend
- * records them.
+ * records them. Commands Lettuce issues itself ({@link CommandRecord#isInternal()}) are not recorded: they are not operations
+ * the application asked for. The observer holds no state; one serves every connection of a client resources.
+ * <p>
+ * This class is part of the internal API and may change without notice.
  *
  * @since 8.0
  */
-public final class CommandMetrics implements CommandObserver {
+public final class CommandMetricsObserver implements CommandObserver {
 
     public static final InstrumentSpec OPERATION_DURATION = InstrumentSpec.histogram("db.client.operation.duration", "s",
             "Duration of database client operations.", 0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 2.5);
@@ -39,11 +45,11 @@ public final class CommandMetrics implements CommandObserver {
 
     private final TelemetryAttributes common;
 
-    private final MeterBackend.DoubleHistogram operationDuration;
+    private final Metrics.Histogram operationDuration;
 
-    private final MeterBackend.LongCounter errors;
+    private final Metrics.Counter errors;
 
-    private CommandMetrics(MeterBackend backend, TelemetryAttributes customAttributes) {
+    private CommandMetricsObserver(Metrics backend, TelemetryAttributes customAttributes) {
         this.common = TelemetryAttributes.empty().and("db.system.name", "redis")
                 .and("redis.client.library", "lettuce:" + LettuceVersion.getVersion()).and(customAttributes);
         this.operationDuration = backend.histogram(OPERATION_DURATION);
@@ -51,19 +57,22 @@ public final class CommandMetrics implements CommandObserver {
     }
 
     /**
-     * Create command metrics that record through {@code backend}. Register the result as a command observer of the client
-     * resources.
+     * Create command metrics that record through {@code backend}.
      *
      * @param backend the backend that records.
      * @param customAttributes attributes added to every point.
      * @return the command metrics.
      */
-    public static CommandMetrics create(MeterBackend backend, TelemetryAttributes customAttributes) {
-        return new CommandMetrics(backend, customAttributes);
+    public static CommandMetricsObserver create(Metrics backend, TelemetryAttributes customAttributes) {
+        return new CommandMetricsObserver(backend, customAttributes);
     }
 
     @Override
     public void ended(CommandRecord record) {
+
+        if (record.isInternal()) {
+            return;
+        }
 
         TelemetryAttributes attributes = common.and(server(record.getRemoteAddress()))
                 .and("db.operation.name", record.getCommand().getType().toString())

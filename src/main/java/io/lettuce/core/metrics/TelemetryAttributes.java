@@ -4,7 +4,7 @@
  *
  * Licensed under the MIT License.
  */
-package io.lettuce.core.observation.metrics;
+package io.lettuce.core.metrics;
 
 import java.util.Arrays;
 import java.util.function.BiConsumer;

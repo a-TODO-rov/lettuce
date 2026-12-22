@@ -36,6 +36,7 @@ import io.lettuce.core.metrics.CommandLatencyRecorder;
 import io.lettuce.core.metrics.DefaultCommandLatencyCollector;
 import io.lettuce.core.metrics.DefaultCommandLatencyCollectorOptions;
 import io.lettuce.core.metrics.MetricCollector;
+import io.lettuce.core.metrics.Metrics;
 import io.lettuce.core.resource.Delay.StatefulDelay;
 import io.lettuce.core.tracing.Tracing;
 import io.netty.channel.socket.SocketChannel;
@@ -170,6 +171,8 @@ public class DefaultClientResources implements ClientResources {
 
     private final Tracing tracing;
 
+    private final Metrics metrics;
+
     private volatile boolean shutdownCalled = false;
 
     private volatile boolean shutdownCheck = true;
@@ -265,6 +268,7 @@ public class DefaultClientResources implements ClientResources {
         reconnectDelay = builder.reconnectDelay;
         nettyCustomizer = builder.nettyCustomizer;
         tracing = builder.tracing;
+        metrics = builder.metrics;
 
         if (!sharedTimer && timer instanceof HashedWheelTimer) {
             ((HashedWheelTimer) timer).start();
@@ -329,6 +333,8 @@ public class DefaultClientResources implements ClientResources {
         private Timer timer;
 
         private Tracing tracing = Tracing.disabled();
+
+        private Metrics metrics = Metrics.disabled();
 
         private AddressResolverGroup<?> addressResolverGroup = DEFAULT_ADDRESS_RESOLVER_GROUP;
 
@@ -639,6 +645,22 @@ public class DefaultClientResources implements ClientResources {
         }
 
         /**
+         * Sets the {@link Metrics} that record the metrics of the clients using these resources. Disabled by default.
+         *
+         * @param metrics the metrics, must not be {@code null}.
+         * @return this
+         * @since 8.0
+         */
+        @Override
+        public Builder metrics(Metrics metrics) {
+
+            LettuceAssert.notNull(metrics, "Metrics must not be null");
+
+            this.metrics = metrics;
+            return this;
+        }
+
+        /**
          * @return a new instance of {@link DefaultClientResources}.
          */
         @Override
@@ -678,7 +700,7 @@ public class DefaultClientResources implements ClientResources {
                 .commandLatencyPublisherOptions(commandLatencyPublisherOptions()).eventBus(eventBus())
                 .eventExecutorGroup(eventExecutorGroup()).reconnectDelay(reconnectDelay)
                 .socketAddressResolver(socketAddressResolver()).nettyCustomizer(nettyCustomizer())
-                .threadFactoryProvider(threadFactoryProvider).timer(timer()).tracing(tracing())
+                .threadFactoryProvider(threadFactoryProvider).timer(timer()).tracing(tracing()).metrics(metrics())
                 .addressResolverGroup(addressResolverGroup());
 
         builder.sharedCommandLatencyCollector = sharedCommandLatencyRecorder;
@@ -811,6 +833,11 @@ public class DefaultClientResources implements ClientResources {
     @Override
     public Tracing tracing() {
         return tracing;
+    }
+
+    @Override
+    public Metrics metrics() {
+        return metrics;
     }
 
     @Override

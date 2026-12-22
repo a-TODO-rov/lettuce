@@ -11,6 +11,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 
+import io.lettuce.core.metrics.Metrics;
+import io.lettuce.core.metrics.TelemetryAttributes;
+import io.lettuce.core.observation.metrics.CommandMetricsObserver;
 import io.lettuce.core.resource.ClientResources;
 
 /**
@@ -42,10 +45,16 @@ public final class ObserverFactory {
     }
 
     /**
-     * Create the observers of {@code resources}. There are none yet: the observers of the built-in consumers, such as tracing
-     * and metrics, are added here when they are enabled.
+     * Create the observers of {@code resources}: one for {@link Metrics} if it is enabled.
      */
     private static List<CommandObserver> createObservers(ClientResources resources) {
+
+        Metrics metrics = resources.metrics();
+
+        if (metrics != null && metrics.isEnabled()) {
+            return Collections.singletonList(CommandMetricsObserver.create(metrics, TelemetryAttributes.empty()));
+        }
+
         return Collections.emptyList();
     }
 

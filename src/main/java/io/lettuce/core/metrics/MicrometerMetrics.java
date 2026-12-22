@@ -4,7 +4,7 @@
  *
  * Licensed under the MIT License.
  */
-package io.lettuce.core.observation.metrics;
+package io.lettuce.core.metrics;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -12,7 +12,6 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import io.lettuce.core.internal.LettuceAssert;
-import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tag;
@@ -20,31 +19,36 @@ import io.micrometer.core.instrument.Tags;
 import io.micrometer.core.instrument.Timer;
 
 /**
- * {@link MeterBackend} that records into a Micrometer {@link MeterRegistry}.
+ * {@link Metrics} that record into a Micrometer {@link MeterRegistry}:
+ * 
+ * <pre class="code">
+ * 
+ * ClientResources resources = ClientResources.builder().metrics(MicrometerMetrics.create(meterRegistry)).build();
+ * </pre>
  *
  * @since 8.0
  */
-public final class MicrometerMeterBackend implements MeterBackend {
+public final class MicrometerMetrics implements Metrics {
 
     private final MeterRegistry registry;
 
-    private MicrometerMeterBackend(MeterRegistry registry) {
+    private MicrometerMetrics(MeterRegistry registry) {
         this.registry = registry;
     }
 
     /**
      * @param registry the registry, must not be {@code null}.
-     * @return a backend recording into {@code registry}.
+     * @return metrics recording into {@code registry}.
      */
-    public static MicrometerMeterBackend create(MeterRegistry registry) {
+    public static MicrometerMetrics create(MeterRegistry registry) {
 
         LettuceAssert.notNull(registry, "MeterRegistry must not be null");
 
-        return new MicrometerMeterBackend(registry);
+        return new MicrometerMetrics(registry);
     }
 
     @Override
-    public DoubleHistogram histogram(InstrumentSpec spec) {
+    public Histogram histogram(InstrumentSpec spec) {
 
         double[] buckets = spec.getBuckets();
 
@@ -68,8 +72,9 @@ public final class MicrometerMeterBackend implements MeterBackend {
     }
 
     @Override
-    public LongCounter counter(InstrumentSpec spec) {
-        return (value, attributes) -> Counter.builder(spec.getName()).baseUnit(spec.getUnit())
+    public Counter counter(InstrumentSpec spec) {
+        // Micrometer's Counter, not Metrics.Counter: the names clash in this class
+        return (value, attributes) -> io.micrometer.core.instrument.Counter.builder(spec.getName()).baseUnit(spec.getUnit())
                 .description(spec.getDescription()).tags(tags(attributes)).register(registry).increment(value);
     }
 

@@ -19,6 +19,9 @@ import java.util.List;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import io.lettuce.core.metrics.InstrumentSpec;
+import io.lettuce.core.metrics.Metrics;
+import io.lettuce.core.metrics.TelemetryAttributes;
 import io.lettuce.core.codec.StringCodec;
 import io.lettuce.core.observation.CommandObserver;
 import io.lettuce.core.observation.ObservedCommand;
@@ -26,13 +29,14 @@ import io.lettuce.core.output.StatusOutput;
 import io.lettuce.core.protocol.AsyncCommand;
 import io.lettuce.core.protocol.Command;
 import io.lettuce.core.protocol.CommandType;
+import io.lettuce.core.protocol.RedisCommand;
 import io.netty.channel.Channel;
 
 /**
- * Unit tests for {@link CommandMetrics}, with a backend that keeps the points in memory.
+ * Unit tests for {@link CommandMetricsObserver}, with a backend that keeps the points in memory.
  */
 @Tag(UNIT_TEST)
-class CommandMetricsUnitTests {
+class CommandMetricsObserverUnitTests {
 
     private final RecordingBackend backend = new RecordingBackend();
 
@@ -41,7 +45,8 @@ class CommandMetricsUnitTests {
     @Test
     void shouldRecordTheDurationOfACommand() {
 
-        observers = Collections.singletonList(CommandMetrics.create(backend, TelemetryAttributes.empty().and("app", "test")));
+        observers = Collections
+                .singletonList(CommandMetricsObserver.create(backend, TelemetryAttributes.empty().and("app", "test")));
 
         ObservedCommand<?, ?, ?> observed = observe(CommandType.SET);
         observed.written(observed, channel(), System.nanoTime());
@@ -61,9 +66,23 @@ class CommandMetricsUnitTests {
     }
 
     @Test
+    void shouldNotRecordCommandsLettuceIssuesItself() {
+
+        observers = Collections.singletonList(CommandMetricsObserver.create(backend, TelemetryAttributes.empty()));
+
+        RedisCommand<String, String, String> handshake = ObservedCommand.observeInternal(
+                new AsyncCommand<>(new Command<>(CommandType.HELLO, new StatusOutput<>(StringCodec.UTF8))), observers);
+        ObservedCommand<?, ?, ?> observed = ObservedCommand.of(handshake);
+        observed.written(observed, channel(), System.nanoTime());
+        observed.complete();
+
+        assertThat(backend.points).isEmpty();
+    }
+
+    @Test
     void shouldCountAnErrorReplyAndRecordItsDuration() {
 
-        observers = Collections.singletonList(CommandMetrics.create(backend, TelemetryAttributes.empty()));
+        observers = Collections.singletonList(CommandMetricsObserver.create(backend, TelemetryAttributes.empty()));
 
         ObservedCommand<?, ?, ?> observed = observe(CommandType.LPUSH);
         observed.written(observed, channel(), System.nanoTime());
@@ -88,7 +107,7 @@ class CommandMetricsUnitTests {
     @Test
     void shouldRecordNothingBeforeTheCommandEnds() {
 
-        observers = Collections.singletonList(CommandMetrics.create(backend, TelemetryAttributes.empty()));
+        observers = Collections.singletonList(CommandMetricsObserver.create(backend, TelemetryAttributes.empty()));
 
         ObservedCommand<?, ?, ?> observed = observe(CommandType.GET);
         observed.written(observed, channel(), System.nanoTime());
@@ -127,17 +146,17 @@ class CommandMetricsUnitTests {
 
     }
 
-    static class RecordingBackend implements MeterBackend {
+    static class RecordingBackend implements Metrics {
 
         final List<Point> points = new ArrayList<>();
 
         @Override
-        public DoubleHistogram histogram(InstrumentSpec spec) {
+        public Histogram histogram(InstrumentSpec spec) {
             return (value, attributes) -> points.add(new Point(spec.getName(), value, attributes));
         }
 
         @Override
-        public LongCounter counter(InstrumentSpec spec) {
+        public Counter counter(InstrumentSpec spec) {
             return (value, attributes) -> points.add(new Point(spec.getName(), value, attributes));
         }
 

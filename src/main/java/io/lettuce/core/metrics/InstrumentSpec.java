@@ -4,7 +4,7 @@
  *
  * Licensed under the MIT License.
  */
-package io.lettuce.core.observation.metrics;
+package io.lettuce.core.metrics;
 
 /**
  * What a metric is, independent of the library that records it: name, unit, description and, for histograms, the bucket
