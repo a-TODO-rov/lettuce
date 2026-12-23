@@ -37,6 +37,7 @@ import io.lettuce.core.event.Event;
 import io.lettuce.core.event.EventBus;
 import io.lettuce.core.metrics.CommandLatencyCollector;
 import io.lettuce.core.metrics.DefaultCommandLatencyCollectorOptions;
+import io.lettuce.core.metrics.Metrics;
 import io.lettuce.test.TestFutures;
 import io.lettuce.test.Wait;
 import io.lettuce.test.resource.FastShutdown;
@@ -107,6 +108,31 @@ class DefaultClientResourcesUnitTests {
         assertThat(sut.commandLatencyRecorder().isEnabled()).isFalse();
 
         assertThat(sut.shutdown(0, 0, TimeUnit.MILLISECONDS).get()).isTrue();
+    }
+
+    @Test
+    void shouldHaveDisabledMetricsByDefault() {
+
+        DefaultClientResources sut = DefaultClientResources.create();
+
+        assertThat(sut.metrics().isEnabled()).isFalse();
+        assertThat(sut.metrics()).isSameAs(Metrics.disabled());
+
+        FastShutdown.shutdown(sut);
+    }
+
+    @Test
+    void shouldKeepTheMetricsWhenMutated() {
+
+        Metrics metrics = mock(Metrics.class);
+        DefaultClientResources sut = DefaultClientResources.builder().metrics(metrics).build();
+        DefaultClientResources mutated = sut.mutate().build();
+
+        assertThat(sut.metrics()).isSameAs(metrics);
+        assertThat(mutated.metrics()).isSameAs(metrics);
+
+        FastShutdown.shutdown(mutated);
+        FastShutdown.shutdown(sut);
     }
 
     @Test

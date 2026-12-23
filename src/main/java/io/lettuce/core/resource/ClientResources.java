@@ -27,6 +27,7 @@ import io.lettuce.core.event.EventPublisherOptions;
 import io.lettuce.core.metrics.CommandLatencyCollector;
 import io.lettuce.core.metrics.CommandLatencyCollectorOptions;
 import io.lettuce.core.metrics.CommandLatencyRecorder;
+import io.lettuce.core.metrics.Metrics;
 import io.lettuce.core.tracing.Tracing;
 import io.netty.resolver.AddressResolverGroup;
 import io.netty.util.Timer;
@@ -285,6 +286,17 @@ public interface ClientResources {
         Builder tracing(Tracing tracing);
 
         /**
+         * Sets the {@link Metrics} that record the metrics of the clients using these resources. Disabled by default.
+         *
+         * @param metrics the metrics, must not be {@code null}.
+         * @return this
+         * @since 8.0
+         */
+        default Builder metrics(Metrics metrics) {
+            throw new UnsupportedOperationException("This builder does not support metrics");
+        }
+
+        /**
          * @return a new instance of {@link DefaultClientResources}.
          */
         ClientResources build();
@@ -427,5 +439,15 @@ public interface ClientResources {
      * @since 5.1
      */
     Tracing tracing();
+
+    /**
+     * Return the {@link Metrics} that record the metrics of the clients using these resources.
+     *
+     * @return the configured {@link Metrics}, {@link Metrics#disabled()} by default.
+     * @since 8.0
+     */
+    default Metrics metrics() {
+        return Metrics.disabled();
+    }
 
 }

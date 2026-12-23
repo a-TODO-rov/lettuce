@@ -15,6 +15,27 @@ has two mechanisms to collect latency metrics:
 
 - [Micrometer](#micrometer) (since version 6.1)
 
+### Command metrics (OpenTelemetry semantic conventions)
+
+Since 8.0, Lettuce can record `db.client.operation.duration` (a
+histogram, in seconds) and `redis.client.errors` (a counter) for every
+command the application issues, with attributes such as
+`db.operation.name`, `server.address`, `server.port`,
+`redis.client.operation.retry_attempts` and, on failure, `error.type`.
+Commands Lettuce issues itself, such as the connection handshake, are
+not recorded. These metrics are off by default. Enable them by
+configuring a `Metrics` implementation on the client resources, for
+example Micrometer:
+
+``` java
+MeterRegistry meterRegistry = …;
+ClientResources resources = ClientResources.builder()
+        .metrics(MicrometerMetrics.create(meterRegistry))
+        .build();
+
+RedisClient client = RedisClient.create(resources, "redis://localhost");
+```
+
 ## Built-in latency tracking
 
 Each command is tracked with:
